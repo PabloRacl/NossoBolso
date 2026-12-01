@@ -3,12 +3,25 @@
  * Gerenciador de registro e ciclo de vida do Service Worker no NossoBolso.
  */
 
+import { logger } from '../utilidades/logger';
+
 interface ServiceWorkerConfig {
   onSuccess?: (registration: ServiceWorkerRegistration) => void;
   onUpdate?: (registration: ServiceWorkerRegistration) => void;
 }
 
 let refreshing = false;
+
+function hasActiveOAuthCallbackInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const search = new URLSearchParams(window.location.search);
+  const hash = window.location.hash || '';
+  return (
+    search.has('code') ||
+    search.has('error') ||
+    /(access_token=|refresh_token=|error=)/.test(hash)
+  );
+}
 
 export function applyUpdate(registration: ServiceWorkerRegistration): void {
   if (registration.waiting) {
@@ -21,10 +34,12 @@ export function registerServiceWorker(config?: ServiceWorkerConfig): void {
     return;
   }
 
-  // Recarrega a página de forma fluida quando o novo Service Worker assume o controle
+  // Recarrega a página de forma fluida quando o novo Service Worker assume o controle,
+  // evitando interromper a troca de token durante um callback OAuth ativo
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!refreshing) {
+    if (!refreshing && !hasActiveOAuthCallbackInUrl()) {
       refreshing = true;
+      logger.info('PWA', 'Nova versão assumiu o controle. Recarregando aplicação...');
       window.location.reload();
     }
   });
@@ -72,7 +87,7 @@ export function registerServiceWorker(config?: ServiceWorkerConfig): void {
         };
       })
       .catch((error: unknown) => {
-        console.warn('Falha no registro do Service Worker:', error);
+        logger.warn('PWA', 'Falha no registro do Service Worker.', error);
       });
   });
 }
@@ -82,11 +97,11 @@ export function unregisterServiceWorker(): void {
     navigator.serviceWorker.ready
       .then((registration) => {
         registration.unregister().catch((error: unknown) => {
-          console.warn('Falha ao desregistrar Service Worker:', error);
+          logger.warn('PWA', 'Falha ao desregistrar Service Worker.', error);
         });
       })
       .catch((error: unknown) => {
-        console.warn('Erro ao obter registro do Service Worker:', error);
+        logger.warn('PWA', 'Erro ao obter registro do Service Worker.', error);
       });
   }
 }

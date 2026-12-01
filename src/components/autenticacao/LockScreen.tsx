@@ -1,10 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Lock, Unlock, LogOut, KeyRound, AlertCircle, Loader2 } from 'lucide-react';
+import { Lock, Unlock, LogOut, KeyRound, AlertCircle, Loader2, Fingerprint } from 'lucide-react';
 import { UserProfile } from '../../tipos';
 import { UserAvatar } from '../ui/UserAvatar';
 import { verifyPassword } from '../../utilidades/securityUtils';
 import { authService } from '../../servicos/authService';
+import {
+  isBiometricsSupported,
+  isBiometricsConfiguredForUser,
+  authenticateWithBiometrics,
+  registerBiometricCredential,
+} from '../../utilidades/biometricsUtils';
 
 interface LockScreenProps {
   user: UserProfile;
@@ -16,6 +22,57 @@ export const LockScreen: React.FC<LockScreenProps> = ({ user, onUnlock, onLogout
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isBiometricSupported, setIsBiometricSupported] = useState(false);
+  const [isBiometricConfigured, setIsBiometricConfigured] = useState(false);
+  const [isBiometricLoading, setIsBiometricLoading] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    isBiometricsSupported().then((supported) => {
+      if (isMounted) {
+        setIsBiometricSupported(supported);
+        if (supported) {
+          setIsBiometricConfigured(isBiometricsConfiguredForUser(user.id));
+        }
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [user.id]);
+
+  const handleBiometricClick = async () => {
+    setError(null);
+    setIsBiometricLoading(true);
+
+    try {
+      if (isBiometricConfigured) {
+        const result = await authenticateWithBiometrics(user.id);
+        if (result.success) {
+          onUnlock();
+          return;
+        }
+        if (result.error) {
+          setError(result.error);
+        }
+      } else {
+        // Se ainda não configurou, registra a biometria
+        const result = await registerBiometricCredential(user);
+        if (result.success) {
+          setIsBiometricConfigured(true);
+          onUnlock();
+          return;
+        }
+        if (result.error) {
+          setError(result.error);
+        }
+      }
+    } catch {
+      setError('Não foi possível concluir a validação biométrica.');
+    } finally {
+      setIsBiometricLoading(false);
+    }
+  };
 
   const hasPassword = Boolean(user.passwordHash);
 
@@ -138,6 +195,34 @@ export const LockScreen: React.FC<LockScreenProps> = ({ user, onUnlock, onLogout
             )}
           </button>
         </form>
+
+        {isBiometricSupported && (
+          <div className="w-full mt-3">
+            <div className="relative flex py-1.5 items-center">
+              <div className="flex-grow border-t border-[#1E293B]"></div>
+              <span className="flex-shrink mx-2 text-[10px] uppercase tracking-wider text-[#64748B] font-semibold">
+                ou
+              </span>
+              <div className="flex-grow border-t border-[#1E293B]"></div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleBiometricClick}
+              disabled={isBiometricLoading || isLoading}
+              className="w-full py-2.5 px-4 bg-[#070A12] hover:bg-[#131B2E] border border-[#1E293B] hover:border-[#00FF88]/50 text-white font-medium text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {isBiometricLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#00FF88]" />
+              ) : (
+                <>
+                  <Fingerprint className="w-4 h-4 text-[#00FF88]" />
+                  <span>{isBiometricConfigured ? 'Desbloquear com Biometria' : 'Habilitar Biometria neste Dispositivo'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
 
         <div className="mt-6 pt-5 border-t border-[#1E293B] w-full flex items-center justify-center">
           <button

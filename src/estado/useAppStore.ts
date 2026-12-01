@@ -11,6 +11,8 @@ interface AppStore {
   setUser: (user: UserProfile | null) => void;
   isCheckingAuth: boolean;
   setIsCheckingAuth: (checking: boolean) => void;
+  oauthError: string | null;
+  setOauthError: (error: string | null) => void;
   isAuthModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
   authMode: 'login' | 'register' | 'forgot' | 'verify' | 'reset_password';
@@ -135,6 +137,8 @@ export const useAppStore = create<AppStore>((set) => ({
   },
   isCheckingAuth: true,
   setIsCheckingAuth: (checking) => set({ isCheckingAuth: checking }),
+  oauthError: null,
+  setOauthError: (error) => set({ oauthError: error }),
   isAuthModalOpen: false,
   setAuthModalOpen: (open) => set({ isAuthModalOpen: open }),
   authMode: 'login',

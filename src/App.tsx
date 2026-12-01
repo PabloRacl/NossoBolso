@@ -31,7 +31,9 @@ import { AuthScreen } from './components/autenticacao/AuthScreen';
 import { LockScreen } from './components/autenticacao/LockScreen';
 import { useAutoLock } from './estado/useAutoLock';
 import { authService } from './servicos/authService';
-import { supabase, isSupabaseConfigured } from './servicos/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from './servicos/supabase';
+import { notificationService } from './servicos/notificationService';
+import { logger } from './utilidades/logger';
 import { ConfirmModal } from './components/ui/ConfirmModal';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -171,23 +173,63 @@ export const App: React.FC = () => {
     return () => clearTimeout(prefetchTimer);
   }, []);
 
-  // Sincronizar sessão OAuth do Supabase sem flicker inicial
+  // Sincronizar sessão OAuth do Supabase sem flicker inicial nem race condition
   useEffect(() => {
     let isMounted = true;
+    let unsubscribeSupabase: (() => void) | undefined;
+
+    // 1. Verifica se o provedor OAuth (ex: Google) retornou algum erro na URL
+    const oauthCallbackError = authService.extractOAuthCallbackError();
+    if (oauthCallbackError) {
+      useAppStore.getState().setOauthError(oauthCallbackError);
+    }
 
     if (!isSupabaseConfigured) {
       setIsCheckingAuth(false);
       return;
     }
 
-    const initAuth = async () => {
+    const initSupabaseAuth = async () => {
       try {
+        const client = await getSupabaseClient();
+        if (!client || !isMounted) {
+          return;
+        }
+
+        // Registra listener usando diretamente session.user (sem chamar getSession() dentro do callback)
+        const {
+          data: { subscription },
+        } = client.auth.onAuthStateChange((event, session) => {
+          if (!isMounted) return;
+
+          logger.debug('OAuth', `Evento de autenticação Supabase: ${event}`);
+
+          if (session?.user) {
+            const suUser = authService.syncSupabaseUser(session.user);
+            authService.cleanOAuthCallbackUrl();
+            const store = useAppStore.getState();
+            store.setOauthError(null);
+            store.setUser(suUser);
+            setIsCheckingAuth(false);
+          } else if (event === 'SIGNED_OUT') {
+            const currentUser = useAppStore.getState().user;
+            if (currentUser && currentUser.provider !== 'credentials' && currentUser.role !== 'guest') {
+              useAppStore.getState().setUser(null);
+            }
+          }
+        });
+
+        unsubscribeSupabase = () => subscription.unsubscribe();
+
+        // Sincroniza a sessão atual (inclui conclusão do fluxo PKCE ?code=...)
         const suUser = await authService.syncSupabaseSession();
         if (suUser && isMounted) {
-          useAppStore.getState().setUser(suUser);
+          const store = useAppStore.getState();
+          store.setOauthError(null);
+          store.setUser(suUser);
         }
-      } catch (err) {
-        console.error('Erro ao verificar sessão Supabase:', err);
+      } catch (err: unknown) {
+        logger.error('OAuth', 'Erro ao verificar sessão Supabase.', err);
       } finally {
         if (isMounted) {
           setIsCheckingAuth(false);
@@ -195,23 +237,13 @@ export const App: React.FC = () => {
       }
     };
 
-    initAuth();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session?.user && isMounted) {
-        const suUser = await authService.syncSupabaseSession();
-        if (suUser && isMounted) {
-          useAppStore.getState().setUser(suUser);
-          setIsCheckingAuth(false);
-        }
-      }
-    });
+    void initSupabaseAuth();
 
     return () => {
       isMounted = false;
-      subscription.unsubscribe();
+      if (unsubscribeSupabase) {
+        unsubscribeSupabase();
+      }
     };
   }, [setIsCheckingAuth]);
 
@@ -278,6 +310,30 @@ export const App: React.FC = () => {
         const realCalcBalance = calcIncome - calcExpense;
         if (Math.abs(w1.balance - realCalcBalance) > 0.01) {
           await db.wallets.update(w1.id, { balance: realCalcBalance });
+        }
+      }
+
+      // Verificação em background de alertas de vencimento e manutenção veicular
+      if (user && notificationService.isEnabled()) {
+        const checkNotifications = async () => {
+          try {
+            notificationService.notifyUpcomingExpenses(allTxs);
+            const vehicles = await db.vehicles.toArray();
+            const records = await db.vehicleRecords.toArray();
+            notificationService.notifyVehicleMaintenance(vehicles, records);
+          } catch (err) {
+            console.warn('[Notificações] Falha ao verificar alertas locais:', err);
+          }
+        };
+
+        if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+          window.requestIdleCallback(() => {
+            void checkNotifications();
+          });
+        } else {
+          setTimeout(() => {
+            void checkNotifications();
+          }, 1500);
         }
       }
     });

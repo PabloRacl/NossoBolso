@@ -1,6 +1,12 @@
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { UserProfile } from '../tipos';
 import { emailService } from './emailService';
-import { supabase, isSupabaseConfigured } from './supabase';
+import {
+  getSupabaseClient,
+  isSupabaseConfigured,
+  supabaseUrl,
+  supabaseAnonKey,
+} from './supabase';
 import {
   hashPassword,
   verifyPassword,
@@ -10,6 +16,7 @@ import {
   generateSecureOTP,
 } from '../utilidades/securityUtils';
 import { getSafeDicebearAvatar } from '../utilidades/avatarUtils';
+import { logger } from '../utilidades/logger';
 
 const STORAGE_KEY_USER = 'nossobolso_auth_user';
 const STORAGE_KEY_USERS_DB = 'nossobolso_registered_users';
@@ -92,27 +99,30 @@ export const authService = {
     // 2. Tenta autenticação no Supabase Auth caso esteja configurado
     if (isSupabaseConfigured && password) {
       try {
-        const { data: suData, error: suError } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password,
-        });
+        const client = await getSupabaseClient();
+        if (client) {
+          const { data: suData, error: suError } = await client.auth.signInWithPassword({
+            email: normalizedEmail,
+            password,
+          });
 
-        if (!suError && suData.user) {
-          const suUser = suData.user;
-          const profile: UserProfile = {
-            id: suUser.id,
-            name: suUser.user_metadata?.full_name || suUser.user_metadata?.name || normalizedEmail.split('@')[0],
-            email: suUser.email || normalizedEmail,
-            avatarUrl: suUser.user_metadata?.avatar_url || getSafeDicebearAvatar(normalizedEmail),
-            provider: 'credentials',
-            role: 'user',
-            isEmailVerified: Boolean(suUser.email_confirmed_at),
-            createdAt: suUser.created_at || new Date().toISOString(),
-          };
+          if (!suError && suData.user) {
+            const suUser = suData.user;
+            const profile: UserProfile = {
+              id: suUser.id,
+              name: suUser.user_metadata?.full_name || suUser.user_metadata?.name || normalizedEmail.split('@')[0],
+              email: suUser.email || normalizedEmail,
+              avatarUrl: suUser.user_metadata?.avatar_url || getSafeDicebearAvatar(normalizedEmail),
+              provider: 'credentials',
+              role: 'user',
+              isEmailVerified: Boolean(suUser.email_confirmed_at),
+              createdAt: suUser.created_at || new Date().toISOString(),
+            };
 
-          resetRateLimit(`login:${normalizedEmail}`);
-          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(profile));
-          return profile;
+            resetRateLimit(`login:${normalizedEmail}`);
+            localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(profile));
+            return profile;
+          }
         }
       } catch {
         // Falha na conexão de rede do Supabase: segue para verificação do banco local
@@ -227,15 +237,18 @@ export const authService = {
     // Integração com Supabase Auth caso configurado
     if (isSupabaseConfigured) {
       try {
-        await supabase.auth.signUp({
-          email: normalizedEmail,
-          password,
-          options: {
-            data: { name: name.trim() },
-          },
-        });
+        const client = await getSupabaseClient();
+        if (client) {
+          await client.auth.signUp({
+            email: normalizedEmail,
+            password,
+            options: {
+              data: { name: name.trim() },
+            },
+          });
+        }
       } catch (err: unknown) {
-        console.warn('[Supabase Auth] Não foi possível registrar na nuvem, mantendo cadastro local:', err);
+        logger.warn('Supabase', 'Não foi possível registrar na nuvem, mantendo cadastro local.', err);
       }
     }
 
@@ -476,7 +489,10 @@ export const authService = {
     // Sincroniza atualização de senha com Supabase caso esteja conectado
     if (isSupabaseConfigured && newPassword) {
       try {
-        await supabase.auth.updateUser({ password: newPassword });
+        const client = await getSupabaseClient();
+        if (client) {
+          await client.auth.updateUser({ password: newPassword });
+        }
       } catch {
         // Falha silenciosa caso não haja sessão de recuperação no Supabase
       }
@@ -567,7 +583,7 @@ export const authService = {
   async loginWithOAuthProvider(provider: 'google' | 'twitter' | 'linkedin'): Promise<{ error?: string }> {
     if (!isSupabaseConfigured) {
       return {
-        error: 'O Supabase não está configurado nas variáveis de ambiente deste servidor/deploy.',
+        error: 'O Supabase não está configurado nas variáveis de ambiente (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).',
       };
     }
 
@@ -579,33 +595,85 @@ export const authService = {
     const pName = providerNames[provider] || provider;
 
     try {
-      const redirectUrl = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
-      const { data, error } = await supabase.auth.signInWithOAuth({
+      // Pré-validação segura via endpoint público /auth/v1/settings (não consome state nem dispara 302)
+      if (supabaseUrl && supabaseAnonKey) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4000);
+        try {
+          const settingsRes = await fetch(`${supabaseUrl}/auth/v1/settings`, {
+            method: 'GET',
+            headers: { apikey: supabaseAnonKey },
+            signal: controller.signal,
+          });
+          if (settingsRes.ok) {
+            const settingsJson = (await settingsRes.json()) as {
+              external?: Record<string, boolean>;
+            };
+            if (settingsJson.external && settingsJson.external[provider] === false) {
+              logger.warn('OAuth', `Provedor ${pName} está desativado no projeto Supabase.`);
+              return {
+                error: `O provedor ${pName} ainda não foi ativado no painel do Supabase. Ative-o em Authentication > Providers.`,
+              };
+            }
+          }
+        } catch {
+          // Falha transitória ou timeout na checagem auxiliar: segue para o fluxo OAuth oficial
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+
+      const client = await getSupabaseClient();
+      if (!client) {
+        return {
+          error: 'Não foi possível inicializar a conexão com a nuvem.',
+        };
+      }
+
+      const redirectTo = window.location.origin;
+      logger.info('OAuth', `Iniciando autenticação ${pName} (PKCE)`, { redirectTo });
+
+      const { data, error } = await client.auth.signInWithOAuth({
         provider,
         options: {
-          redirectTo: redirectUrl,
+          redirectTo,
+          skipBrowserRedirect: true,
+          ...(provider === 'google'
+            ? {
+                queryParams: {
+                  prompt: 'select_account',
+                },
+              }
+            : {}),
         },
       });
 
       if (error) {
+        logger.error('OAuth', `Erro retornado pelo Supabase ao iniciar ${pName}.`, error);
         if (
           error.message.includes('not enabled') ||
           error.message.includes('Unsupported provider') ||
           error.message.includes('validation_failed')
         ) {
           return {
-            error: `O provedor ${pName} ainda não foi ativado no painel do Supabase. Utilize a Conexão Social Segura do NossoBolso.`,
+            error: `O provedor ${pName} ainda não foi ativado no painel do Supabase. Ative o ${pName} em Authentication > Providers.`,
           };
         }
         return { error: error.message };
       }
 
-      if (data?.url) {
-        // Redireciona o navegador diretamente para a tela oficial sem requisição fetch Ajax (evitando bloqueio CORS)
-        window.location.href = data.url;
+      if (!data?.url) {
+        return {
+          error: `O Supabase não retornou a URL de redirecionamento para ${pName}. Verifique as Redirect URLs no painel.`,
+        };
       }
+
+      // Redireciona o navegador para a tela oficial de login do provedor
+      logger.success('OAuth', `Redirecionando navegador para tela oficial do ${pName}...`);
+      window.location.assign(data.url);
       return {};
     } catch (err: unknown) {
+      logger.error('OAuth', `Exceção ao iniciar autenticação com ${pName}.`, err);
       const msg = err instanceof Error ? err.message : `Erro ao iniciar autenticação com ${pName}`;
       return { error: msg };
     }
@@ -619,48 +687,169 @@ export const authService = {
     return this.loginWithOAuthProvider('twitter');
   },
 
+  // Extrai e traduz erros retornados na URL de callback OAuth (?error=... ou #error=...)
+  extractOAuthCallbackError(): string | null {
+    if (typeof window === 'undefined') return null;
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash.startsWith('#')
+      ? window.location.hash.slice(1)
+      : window.location.hash;
+    const hashParams = new URLSearchParams(hashRaw);
+
+    const errorCode =
+      searchParams.get('error_code') ||
+      searchParams.get('error') ||
+      hashParams.get('error_code') ||
+      hashParams.get('error');
+    const errorDescription =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description');
+
+    if (!errorCode && !errorDescription) {
+      return null;
+    }
+
+    const combined = `${errorCode || ''} ${errorDescription || ''}`.toLowerCase();
+    let friendlyMessage: string;
+
+    if (combined.includes('access_denied')) {
+      friendlyMessage = 'Login com Google cancelado na tela de autorização.';
+    } else if (combined.includes('provider is not enabled') || combined.includes('unsupported provider')) {
+      friendlyMessage = 'O provedor Google não está ativado no painel do Supabase (Authentication > Providers).';
+    } else if (combined.includes('redirect_uri_mismatch') || combined.includes('redirect')) {
+      friendlyMessage = 'A URL de redirecionamento não está autorizada no Supabase ou no Google Cloud Console.';
+    } else if (
+      combined.includes('bad_oauth_state') ||
+      combined.includes('flow_state_not_found') ||
+      combined.includes('invalid_flow_state') ||
+      combined.includes('pkce')
+    ) {
+      friendlyMessage = 'A sessão de login do Google expirou ou foi interrompida. Tente entrar novamente.';
+    } else {
+      friendlyMessage = errorDescription
+        ? `Falha na autenticação Google: ${errorDescription}`
+        : `Falha na autenticação Google (${errorCode}).`;
+    }
+
+    logger.error('OAuth', 'Erro recebido na URL de callback OAuth.', {
+      errorCode,
+      errorDescription,
+    });
+
+    this.cleanOAuthCallbackUrl();
+    return friendlyMessage;
+  },
+
+  // Limpa parâmetros transitórios de callback OAuth da barra de endereços
+  cleanOAuthCallbackUrl(): void {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+
+    const url = new URL(window.location.href);
+    const oauthQueryKeys = ['code', 'state', 'error', 'error_code', 'error_description'];
+    let changed = false;
+
+    for (const key of oauthQueryKeys) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+
+    const hash = url.hash;
+    if (
+      hash &&
+      /(access_token=|refresh_token=|provider_token=|error=|error_description=)/.test(hash)
+    ) {
+      url.hash = '';
+      changed = true;
+    }
+
+    if (changed) {
+      const cleanPath = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, document.title, cleanPath || '/');
+    }
+  },
+
+  // Converte e persiste o usuário retornado pelo Supabase Auth sem chamar getSession() novamente
+  syncSupabaseUser(suUser: SupabaseUser): UserProfile {
+    const rawProvider = suUser.app_metadata?.provider;
+    const validProviders: ReadonlyArray<UserProfile['provider']> = [
+      'credentials',
+      'google',
+      'facebook',
+      'linkedin',
+      'twitter',
+    ];
+    const suProvider: UserProfile['provider'] =
+      typeof rawProvider === 'string' && validProviders.includes(rawProvider as UserProfile['provider'])
+        ? (rawProvider as UserProfile['provider'])
+        : 'google';
+
+    const metadata = (suUser.user_metadata ?? {}) as Record<string, unknown>;
+    const getMetaString = (key: string): string | undefined => {
+      const val = metadata[key];
+      return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+    };
+
+    const profile: UserProfile = {
+      id: suUser.id,
+      name:
+        getMetaString('full_name') ||
+        getMetaString('name') ||
+        getMetaString('user_name') ||
+        suUser.email?.split('@')[0] ||
+        'Usuário Conectado',
+      email: suUser.email || `${getMetaString('user_name') || 'usuario'}@nossobolso.app`,
+      avatarUrl:
+        getMetaString('avatar_url') ||
+        getMetaString('picture') ||
+        getSafeDicebearAvatar(suUser.id || 'usuario'),
+      provider: suProvider,
+      role: 'user',
+      isEmailVerified: true,
+      createdAt: suUser.created_at || new Date().toISOString(),
+    };
+
+    const users = getSavedUsers();
+    const existingIndex = users.findIndex(
+      (u) => u.email.toLowerCase() === profile.email.toLowerCase()
+    );
+    if (existingIndex !== -1) {
+      users[existingIndex] = { ...users[existingIndex], ...profile, isEmailVerified: true };
+    } else {
+      users.push(profile);
+    }
+    localStorage.setItem(STORAGE_KEY_USERS_DB, JSON.stringify(users));
+    localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(profile));
+
+    return profile;
+  },
+
   // Sincroniza sessão retornada de provedores OAuth (Supabase)
   async syncSupabaseSession(): Promise<UserProfile | null> {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
+      const client = await getSupabaseClient();
+      if (!client) return null;
+
+      const {
+        data: { session },
+        error,
+      } = await client.auth.getSession();
+
+      if (error) {
+        logger.error('OAuth', 'Erro ao obter sessão Supabase.', error);
+        return null;
+      }
+
       if (session?.user) {
-        const suUser = session.user;
-        const suProvider = (suUser.app_metadata?.provider as UserProfile['provider']) || 'google';
-        const profile: UserProfile = {
-          id: suUser.id,
-          name:
-            suUser.user_metadata?.full_name ||
-            suUser.user_metadata?.name ||
-            suUser.user_metadata?.user_name ||
-            suUser.email?.split('@')[0] ||
-            'Usuário Conectado',
-          email: suUser.email || `${suUser.user_metadata?.user_name || 'usuario'}@x.com`,
-          avatarUrl:
-            suUser.user_metadata?.avatar_url ||
-            suUser.user_metadata?.picture ||
-            getSafeDicebearAvatar(suUser.id || 'usuario'),
-          provider: suProvider,
-          role: 'user',
-          isEmailVerified: true,
-          createdAt: suUser.created_at || new Date().toISOString(),
-        };
-
-        const users = getSavedUsers();
-        const existingIndex = users.findIndex(
-          (u) => u.email.toLowerCase() === profile.email.toLowerCase()
-        );
-        if (existingIndex !== -1) {
-          users[existingIndex] = { ...users[existingIndex], ...profile };
-        } else {
-          users.push(profile);
-        }
-        localStorage.setItem(STORAGE_KEY_USERS_DB, JSON.stringify(users));
-        localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(profile));
-
+        const profile = this.syncSupabaseUser(session.user);
+        this.cleanOAuthCallbackUrl();
+        logger.success('OAuth', `Sessão sincronizada (${profile.provider}): ${profile.email}`);
         return profile;
       }
-    } catch (err) {
-      console.error('Erro ao sincronizar sessão Supabase:', err);
+    } catch (err: unknown) {
+      logger.error('OAuth', 'Exceção ao sincronizar sessão Supabase.', err);
     }
     return null;
   },
@@ -669,10 +858,14 @@ export const authService = {
   async logout(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 300));
     try {
-      await supabase.auth.signOut();
+      const client = await getSupabaseClient();
+      if (client) {
+        await client.auth.signOut({ scope: 'local' });
+      }
     } catch {
       // Falha silenciosa se Supabase não estiver ativo
     }
     localStorage.removeItem(STORAGE_KEY_USER);
+    logger.info('Auth', 'Sessão local encerrada com sucesso.');
   },
 };

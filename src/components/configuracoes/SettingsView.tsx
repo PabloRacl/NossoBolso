@@ -1,7 +1,12 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card } from '../ui/Card';
 import { Badge, type BadgeProps } from '../ui/Badge';
 import { useAppStore } from '../../estado/useAppStore';
+import { notificationService } from '../../servicos/notificationService';
+import {
+  isBiometricsSupported,
+  isBiometricsConfiguredForUser,
+} from '../../utilidades/biometricsUtils';
 import {
   Palette,
   Keyboard,
@@ -15,10 +20,15 @@ import {
   Compass,
   Activity,
   Upload,
+  Bell,
+  Fingerprint,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 
 export const SettingsView: React.FC = () => {
   const {
+    user,
     setWhatIfModalOpen,
     setThemeModalOpen,
     setShortcutsModalOpen,
@@ -28,6 +38,45 @@ export const SettingsView: React.FC = () => {
     setScoreModalOpen,
     setOfxModalOpen,
   } = useAppStore();
+
+  const [notificationsEnabled, setNotificationsEnabled] = useState(() => notificationService.isEnabled());
+  const [permissionStatus, setPermissionStatus] = useState<NotificationPermission | 'unsupported'>('default');
+  const [biometricsSupported, setBiometricsSupported] = useState(false);
+  const [biometricsConfigured, setBiometricsConfigured] = useState(false);
+
+  useEffect(() => {
+    setPermissionStatus(notificationService.getPermissionStatus());
+    setNotificationsEnabled(notificationService.isEnabled());
+
+    let isMounted = true;
+    isBiometricsSupported().then((supported) => {
+      if (isMounted) {
+        setBiometricsSupported(supported);
+        if (supported && user?.id) {
+          setBiometricsConfigured(isBiometricsConfiguredForUser(user.id));
+        }
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [user?.id]);
+
+  const handleToggleNotifications = async () => {
+    if (permissionStatus !== 'granted') {
+      const granted = await notificationService.requestPermission();
+      setPermissionStatus(notificationService.getPermissionStatus());
+      if (granted) {
+        setNotificationsEnabled(true);
+      }
+      return;
+    }
+
+    const nextState = !notificationsEnabled;
+    notificationService.setEnabledPreference(nextState);
+    setNotificationsEnabled(nextState);
+  };
 
   const settingsCards: Array<{
     id: string;
@@ -158,6 +207,99 @@ export const SettingsView: React.FC = () => {
             <span>Dados Locais Protegidos</span>
           </span>
         </div>
+      </div>
+
+      {/* Seção de Segurança, Biometria & Notificações Ativas */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Card 1: Notificações de Vencimento e Manutenção */}
+        <Card className="p-5 border border-[#2E3B52]/80 bg-[#0B101D] flex flex-col justify-between">
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400">
+                <Bell className="w-6 h-6" />
+              </div>
+              <Badge variant={notificationsEnabled && permissionStatus === 'granted' ? 'success' : 'neutral'} size="sm">
+                {notificationsEnabled && permissionStatus === 'granted' ? 'Ativado' : 'Desativado'}
+              </Badge>
+            </div>
+
+            <div>
+              <h3 className="text-base font-black text-[#F8FAFC]">
+                Lembretes Automáticos de Vencimento
+              </h3>
+              <p className="text-xs text-[#94A3B8] leading-relaxed mt-1">
+                Receba alertas locais no celular ou navegador quando houver contas a vencer nos próximos 3 dias ou revisões veiculares próximas.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-[#1E293B] flex items-center justify-between">
+            <span className="text-xs text-[#64748B]">
+              {permissionStatus === 'denied'
+                ? 'Bloqueado no navegador'
+                : permissionStatus === 'granted'
+                ? 'Permissão concedida'
+                : 'Permissão pendente'}
+            </span>
+            <button
+              type="button"
+              onClick={handleToggleNotifications}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                notificationsEnabled && permissionStatus === 'granted'
+                  ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25 border border-red-500/30'
+                  : 'bg-[#00FF88]/15 text-[#00FF88] hover:bg-[#00FF88]/25 border border-[#00FF88]/30'
+              }`}
+            >
+              {permissionStatus !== 'granted'
+                ? 'Ativar Notificações'
+                : notificationsEnabled
+                ? 'Desativar'
+                : 'Ativar'}
+            </button>
+          </div>
+        </Card>
+
+        {/* Card 2: Autenticação Biométrica WebAuthn */}
+        <Card className="p-5 border border-[#2E3B52]/80 bg-[#0B101D] flex flex-col justify-between">
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <div className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
+                <Fingerprint className="w-6 h-6" />
+              </div>
+              <Badge variant={biometricsConfigured ? 'success' : biometricsSupported ? 'info' : 'neutral'} size="sm">
+                {biometricsConfigured ? 'Biometria Ativa' : biometricsSupported ? 'Disponível' : 'Não Suportado'}
+              </Badge>
+            </div>
+
+            <div>
+              <h3 className="text-base font-black text-[#F8FAFC]">
+                Proteção Biométrica (WebAuthn)
+              </h3>
+              <p className="text-xs text-[#94A3B8] leading-relaxed mt-1">
+                Desbloqueie instantaneamente a tela de bloqueio por inatividade usando a biometria nativa do seu celular ou computador (Touch ID, Face ID, Android ou Windows Hello).
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-[#1E293B] flex items-center justify-between">
+            <span className="text-xs text-[#64748B] flex items-center gap-1.5">
+              {biometricsSupported ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00FF88]" />
+                  <span>Sensor biométrico detectado</span>
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 text-[#94A3B8]" />
+                  <span>Sem sensor de plataforma</span>
+                </>
+              )}
+            </span>
+            <span className="text-xs font-semibold text-[#94A3B8]">
+              {biometricsConfigured ? 'Pronto na LockScreen' : 'Solicitado no Bloqueio'}
+            </span>
+          </div>
+        </Card>
       </div>
 
       {/* Grid de Cards de Ferramentas de Configuração */}

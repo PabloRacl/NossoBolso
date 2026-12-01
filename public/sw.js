@@ -4,7 +4,7 @@
  * e suporte a PWA instalável.
  */
 
-const CACHE_NAME = 'nosso-bolso-v2.1.0';
+const CACHE_NAME = 'nosso-bolso-v2.2.0';
 
 // Limite de entradas em cache para evitar crescimento descontrolado em builds sucessivos
 const MAX_CACHE_ITEMS = 120;
@@ -74,18 +74,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Ignora chamadas para APIs externas ou extensões do Chrome
+  // Ignora protocolos não-HTTP e chamadas cross-origin (Supabase Auth, Google OAuth, APIs externas)
+  // Apenas fontes do Google são permitidas no bloco de assets abaixo
   const url = new URL(request.url);
   if (!url.protocol.startsWith('http')) {
     return;
   }
 
+  const isGoogleFont =
+    url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+
+  if (url.origin !== self.location.origin && !isGoogleFont) {
+    return;
+  }
+
   // 1. Navegação (HTML da SPA): Network-First com fallback para cache do index.html
+  // Nunca armazena em cache callbacks OAuth (?code=, ?error=, ?access_token=)
   if (request.mode === 'navigate') {
+    const isOAuthCallback =
+      url.searchParams.has('code') ||
+      url.searchParams.has('error') ||
+      url.searchParams.has('error_code') ||
+      url.searchParams.has('access_token');
+
     event.respondWith(
       fetch(request)
         .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
+          if (!isOAuthCallback && networkResponse && networkResponse.status === 200) {
             const responseClone = networkResponse.clone();
             caches.open(CACHE_NAME).then((cache) => {
               cache.put(request, responseClone).then(() => trimCache());

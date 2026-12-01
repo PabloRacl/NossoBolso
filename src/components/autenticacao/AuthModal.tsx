@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../estado/useAppStore';
 import { authService } from '../../servicos/authService';
+import { getSupabaseProvidersDashboardUrl } from '../../servicos/supabase';
 import { BioCyberLogo } from '../estrutura/BioCyberLogo';
 import { VerifyCodeForm } from './VerifyCodeForm';
 import { ResetPasswordForm } from './ResetPasswordForm';
@@ -272,7 +273,7 @@ export const AuthModal: React.FC = () => {
                       <p className="text-slate-400">
                         Ative o Google em{' '}
                         <a
-                          href="https://supabase.com/dashboard/project/nhskpvlnbbhqqzxmxirh/auth/providers"
+                          href={getSupabaseProvidersDashboardUrl()}
                           target="_blank"
                           rel="noreferrer"
                           className="text-emerald-400 underline font-bold"

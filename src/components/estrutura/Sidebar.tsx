@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../../estado/useAppStore';
-import { LayoutDashboard, ArrowLeftRight, Wallet, CreditCard, Target, ShoppingCart, Car, FileSpreadsheet, Calculator, Sparkles, PanelLeftClose, PanelLeftOpen, Calendar, Search, Smartphone, Sliders, Compass, Palette, Keyboard, FileText, Database, ChevronDown, ChevronRight, Activity, LogIn, User as UserIcon } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, Wallet, CreditCard, Target, ShoppingCart, Car, FileSpreadsheet, Calculator, Sparkles, PanelLeftClose, PanelLeftOpen, Calendar, Search, Smartphone, Sliders, Compass, Palette, Keyboard, FileText, Database, ChevronDown, ChevronRight, Activity, LogIn, User as UserIcon, Bell, Fingerprint } from 'lucide-react';
 import { clsx } from 'clsx';
 import { UserAvatar } from '../ui/UserAvatar';
 
@@ -23,6 +23,9 @@ export const Sidebar: React.FC = () => {
   ] as const;
 
   const subSettings = [
+    { id: 'overview', label: 'Central de Ajustes', icon: Sliders, action: () => setActivePage('settings') },
+    { id: 'reminders', label: 'Lembretes de Vencimento', icon: Bell, action: () => { setActivePage('settings'); useAppStore.getState().setAlertsModalOpen(true); } },
+    { id: 'biometrics', label: 'Biometria & Alertas', icon: Fingerprint, action: () => setActivePage('settings') },
     { id: 'score', label: 'Score de Saúde', icon: Activity, action: () => useAppStore.getState().setScoreModalOpen(true) },
     { id: 'whatIf', label: 'Simulador "E Se?"', icon: Compass, action: () => useAppStore.getState().setWhatIfModalOpen(true) },
     { id: 'theme', label: 'Central de Temas', icon: Palette, action: () => useAppStore.getState().setThemeModalOpen(true) },
@@ -120,7 +123,7 @@ export const Sidebar: React.FC = () => {
                     onClick={() => {
                       if (isSettings) {
                         handleNavClick('settings');
-                        setIsSettingsOpen(!isSettingsOpen);
+                        setIsSettingsOpen(true);
                       } else {
                         handleNavClick(item.id);
                       }
@@ -140,7 +143,14 @@ export const Sidebar: React.FC = () => {
                     </div>
 
                     {isSettings && (!isSidebarCollapsed || isMobileMenuOpen) && (
-                      <div className="text-[#64748B] group-hover:text-[#00FF88]">
+                      <div
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsSettingsOpen(!isSettingsOpen);
+                        }}
+                        className="p-1 rounded-md text-[#64748B] hover:text-[#00FF88] hover:bg-[#00FF88]/15 transition-all"
+                        title={isSettingsOpen ? 'Recolher submenu' : 'Expandir submenu'}
+                      >
                         {isSettingsOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                       </div>
                     )}

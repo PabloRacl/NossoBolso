@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../estado/useAppStore';
 import { authService } from '../../servicos/authService';
-import { isSupabaseConfigured } from '../../servicos/supabase';
+import { isSupabaseConfigured, getSupabaseProvidersDashboardUrl } from '../../servicos/supabase';
+import { getErrorMessage } from '../../utilidades/errorUtils';
 import { BioCyberLogo } from '../estrutura/BioCyberLogo';
 import { FallingLeavesAnimation, WeatherMode } from './FallingLeavesAnimation';
 import { AuthLiveDashboard } from './AuthLiveDashboard';
@@ -24,13 +25,12 @@ import { VerifyCodeForm } from './VerifyCodeForm';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
 import { ResetPasswordForm } from './ResetPasswordForm';
 import { SocialLoginModal } from './SocialLoginModal';
-import { getErrorMessage } from '../../utilidades/errorUtils';
 
 export const AuthScreen: React.FC = () => {
-  const { setUser, authMode, setAuthMode } = useAppStore();
+  const { setUser, authMode, setAuthMode, oauthError, setOauthError } = useAppStore();
 
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('leaves');
-  const [isIntroPhase, setIsIntroPhase] = useState(true);
+  const [isIntroPhase, setIsIntroPhase] = useState(!oauthError);
   const [isDesktop, setIsDesktop] = useState(false);
 
   const [registeredEmail, setRegisteredEmail] = useState('');
@@ -40,11 +40,29 @@ export const AuthScreen: React.FC = () => {
   const [socialModalProvider, setSocialModalProvider] = useState<'google' | 'facebook' | 'linkedin' | 'twitter' | null>(null);
   const [socialLoading, setSocialLoading] = useState<'google' | 'facebook' | 'linkedin' | 'twitter' | null>(null);
   const [socialConnectingStep, setSocialConnectingStep] = useState<string>('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(oauthError);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const linkedinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sincroniza erros vindos de retorno OAuth (ex: Google cancelado ou redirect não autorizado)
+  useEffect(() => {
+    if (oauthError) {
+      setError(oauthError);
+      setIsIntroPhase(false);
+    }
+  }, [oauthError]);
+
+  // Garante que o overlay de conexão social não fique preso ao usar o botão Voltar (bfcache)
+  useEffect(() => {
+    const handlePageShow = () => {
+      setSocialLoading(null);
+      setSocialConnectingStep('');
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -97,6 +115,7 @@ export const AuthScreen: React.FC = () => {
   const handleOAuthRealLogin = async (provider: 'google' | 'twitter' | 'linkedin') => {
     setSocialLoading(provider);
     setError(null);
+    setOauthError(null);
 
     const providerNames: Record<string, string> = {
       google: 'Google',
@@ -108,40 +127,41 @@ export const AuthScreen: React.FC = () => {
 
     try {
       if (isSupabaseConfigured) {
-        if (provider === 'google') {
-          const res = await authService.loginWithGoogleReal();
+        if (provider === 'google' || provider === 'twitter') {
+          const res =
+            provider === 'google'
+              ? await authService.loginWithGoogleReal()
+              : await authService.loginWithTwitterReal();
+
           if (res.error) {
-            // Em caso de provedor não ativo no Supabase, abre o modal de conexão direta do app
-            setSocialModalProvider('google');
+            // Exibe o erro real do OAuth/Supabase sem mascarar com modal simulado
+            setError(res.error);
             setSocialLoading(null);
             return;
           }
-        } else if (provider === 'twitter') {
-          const res = await authService.loginWithTwitterReal();
-          if (res.error) {
-            setSocialModalProvider('twitter');
-            setSocialLoading(null);
-            return;
-          }
-        } else {
-          setSocialConnectingStep('Preparando tela de autorização...');
-          if (linkedinTimerRef.current) clearTimeout(linkedinTimerRef.current);
-          linkedinTimerRef.current = setTimeout(() => {
-            setSocialModalProvider('linkedin');
-            setSocialLoading(null);
-          }, 600);
+          // Se redirecionou sem erro, mantém o overlay até o navegador navegar
+          setSocialConnectingStep(`Redirecionando para a tela oficial do ${pName}...`);
+          return;
         }
+
+        // LinkedIn (caso não configurado via OIDC no Supabase) usa fluxo local
+        setSocialConnectingStep('Preparando tela de autorização...');
+        if (linkedinTimerRef.current) clearTimeout(linkedinTimerRef.current);
+        linkedinTimerRef.current = setTimeout(() => {
+          setSocialModalProvider('linkedin');
+          setSocialLoading(null);
+        }, 500);
       } else {
-        // Modo local/offline: abre o modal oficial de conexão social do NossoBolso sem erro
-        setSocialConnectingStep('Preparando tela de conexão rápida...');
+        // Modo local/offline (sem variáveis do Supabase): abre o modal de conexão local
+        setSocialConnectingStep('Preparando tela de conexão rápida (modo local)...');
         if (linkedinTimerRef.current) clearTimeout(linkedinTimerRef.current);
         linkedinTimerRef.current = setTimeout(() => {
           setSocialModalProvider(provider);
           setSocialLoading(null);
         }, 400);
       }
-    } catch {
-      setSocialModalProvider(provider);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, `Não foi possível iniciar o login com ${pName}.`));
       setSocialLoading(null);
     }
   };
@@ -161,8 +181,8 @@ export const AuthScreen: React.FC = () => {
       setSocialModalProvider(null);
       transitionToSystem(user, `Conectado com sucesso via ${provider}!`);
     } catch (err: unknown) {
-      const msg = getErrorMessage(err, `Falha na conexão com ${provider}. Tente novamente.`);
-      setError(msg);
+      setSocialModalProvider(null);
+      setError(getErrorMessage(err, `Falha na conexão com ${provider}. Tente novamente.`));
     } finally {
       setSocialLoading(null);
     }
@@ -327,13 +347,30 @@ export const AuthScreen: React.FC = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setError(null)}
+                      onClick={() => {
+                        setError(null);
+                        setOauthError(null);
+                      }}
                       className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/60 transition-colors shrink-0"
                       title="Fechar aviso"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  {error.includes('painel do Supabase') && (
+                    <div className="pt-1.5 border-t border-rose-500/20 text-[11px] text-slate-300">
+                      Ative o provedor em{' '}
+                      <a
+                        href={getSupabaseProvidersDashboardUrl()}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-emerald-400 underline font-bold"
+                      >
+                        Authentication &gt; Providers
+                      </a>{' '}
+                      no painel do Supabase.
+                    </div>
+                  )}
                   {error.includes('Já existe uma conta') && (
                     <div className="flex items-center gap-2 pt-1">
                       <button

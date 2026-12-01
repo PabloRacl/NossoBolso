@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { authService } from '../authService';
 
 const storageMock: Record<string, string> = {};
@@ -112,5 +113,66 @@ describe('authService — Segurança e Autenticação', () => {
     expect(user.isEmailVerified).toBe(true);
     // Senha pré-existente preservada
     expect(user.passwordHash).toBe('pbkdf2$hashvalido123');
+  });
+
+  it('deve sincronizar corretamente um usuário OAuth Google retornado pelo Supabase', () => {
+    const fakeSupabaseUser = {
+      id: 'supa-uuid-google-123',
+      email: 'usuario.google@gmail.com',
+      app_metadata: { provider: 'google' },
+      user_metadata: {
+        full_name: 'Maria Silva',
+        avatar_url: 'https://lh3.googleusercontent.com/a/avatar-teste',
+      },
+      created_at: '2026-09-01T10:00:00.000Z',
+    } as unknown as SupabaseUser;
+
+    const profile = authService.syncSupabaseUser(fakeSupabaseUser);
+
+    expect(profile.id).toBe('supa-uuid-google-123');
+    expect(profile.email).toBe('usuario.google@gmail.com');
+    expect(profile.name).toBe('Maria Silva');
+    expect(profile.provider).toBe('google');
+    expect(profile.isEmailVerified).toBe(true);
+    expect(authService.getCurrentUser()?.email).toBe('usuario.google@gmail.com');
+  });
+
+  it('deve extrair e traduzir erros de callback OAuth da URL e limpar parâmetros', () => {
+    const replaceCalls: string[] = [];
+    const originalWindow = globalThis.window;
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: {
+          href: 'http://localhost:3000/?error=access_denied&error_description=User+denied+access',
+          search: '?error=access_denied&error_description=User+denied+access',
+          hash: '',
+          pathname: '/',
+        },
+        history: {
+          replaceState: (_state: unknown, _title: string, url?: string | URL | null) => {
+            if (typeof url === 'string') {
+              replaceCalls.push(url);
+            }
+          },
+        },
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { title: 'NossoBolso' },
+    });
+
+    try {
+      const msg = authService.extractOAuthCallbackError();
+      expect(msg).toBe('Login com Google cancelado na tela de autorização.');
+      expect(replaceCalls).toContain('/');
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow,
+      });
+    }
   });
 });

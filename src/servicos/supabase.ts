@@ -1,4 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { logger } from '../utilidades/logger';
 
 // Sanitização da URL base removendo /rest/v1 caso informado na cópia
 const rawUrl = (
@@ -7,9 +8,9 @@ const rawUrl = (
   ''
 ).trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
 
-const supabaseUrl = rawUrl;
+export const supabaseUrl = rawUrl;
 
-const supabaseAnonKey = (
+export const supabaseAnonKey = (
   import.meta.env.VITE_SUPABASE_ANON_KEY ||
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
   import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
@@ -28,10 +29,68 @@ export const isSupabaseConfigured = Boolean(
   supabaseAnonKey.length > 20
 );
 
-export const supabase = createClient(
-  supabaseUrl || 'https://placeholder.supabase.co',
-  supabaseAnonKey || 'placeholder-anon-key'
-);
+export function getSupabaseProjectRef(): string | null {
+  if (!supabaseUrl) return null;
+  try {
+    const host = new URL(supabaseUrl).hostname;
+    const match = host.match(/^([a-z0-9-]+)\.supabase\.co$/i);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSupabaseProvidersDashboardUrl(): string {
+  const projectRef = getSupabaseProjectRef();
+  if (projectRef) {
+    return `https://supabase.com/dashboard/project/${projectRef}/auth/providers`;
+  }
+  return 'https://supabase.com/dashboard';
+}
+
+let cachedClient: SupabaseClient | null = null;
+let clientPromise: Promise<SupabaseClient | null> | null = null;
+
+/**
+ * Obtém a instância singleton do cliente Supabase de forma sob demanda (Dynamic Import).
+ * Usa `clientPromise` para evitar race conditions e múltiplas instâncias de GoTrueClient
+ * quando chamado simultaneamente na inicialização ou no retorno OAuth.
+ */
+export async function getSupabaseClient(): Promise<SupabaseClient | null> {
+  if (!isSupabaseConfigured) {
+    return null;
+  }
+
+  if (cachedClient) {
+    return cachedClient;
+  }
+
+  if (clientPromise) {
+    return clientPromise;
+  }
+
+  clientPromise = (async () => {
+    try {
+      const { createClient } = await import('@supabase/supabase-js');
+      cachedClient = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+          flowType: 'pkce',
+          detectSessionInUrl: true,
+          persistSession: true,
+          autoRefreshToken: true,
+        },
+      });
+      logger.debug('Supabase', 'Cliente singleton inicializado (PKCE + detectSessionInUrl).');
+      return cachedClient;
+    } catch (error: unknown) {
+      logger.error('Supabase', 'Falha ao inicializar o cliente Supabase.', error);
+      clientPromise = null;
+      return null;
+    }
+  })();
+
+  return clientPromise;
+}
 
 // Supabase SQL Schema setup guide script com isolamento e segurança RLS
 export const SUPABASE_SQL_SCHEMA = `
