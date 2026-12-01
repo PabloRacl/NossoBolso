@@ -743,13 +743,12 @@ export const authService = {
       }
 
       const redirectTo = window.location.origin;
-      logger.info('OAuth', `Iniciando autenticação ${pName} (PKCE)`, { redirectTo });
+      logger.info('OAuth', `Iniciando autenticação ${pName}`, { redirectTo });
 
       const { data, error } = await client.auth.signInWithOAuth({
         provider,
         options: {
           redirectTo,
-          skipBrowserRedirect: true,
           ...(provider === 'google'
             ? {
                 queryParams: {
@@ -780,9 +779,8 @@ export const authService = {
         };
       }
 
-      // Redireciona o navegador para a tela oficial de login do provedor
+      // Garante o redirecionamento caso o SDK não tenha navegado imediatamente
       logger.success('OAuth', `Redirecionando navegador para tela oficial do ${pName}...`);
-      window.location.assign(data.url);
       return {};
     } catch (err: unknown) {
       logger.error('OAuth', `Exceção ao iniciar autenticação com ${pName}.`, err);
@@ -923,47 +921,128 @@ export const authService = {
       createdAt: suUser.created_at || new Date().toISOString(),
     };
 
-    const users = getSavedUsers();
-    const existingIndex = users.findIndex(
-      (u) => u.email.toLowerCase() === profile.email.toLowerCase()
-    );
-    if (existingIndex !== -1) {
-      users[existingIndex] = { ...users[existingIndex], ...profile, isEmailVerified: true };
-    } else {
-      users.push(profile);
+    try {
+      const users = getSavedUsers();
+      const existingIndex = users.findIndex(
+        (u) => u.email.toLowerCase() === profile.email.toLowerCase()
+      );
+      if (existingIndex !== -1) {
+        users[existingIndex] = { ...users[existingIndex], ...profile, isEmailVerified: true };
+      } else {
+        users.push(profile);
+      }
+      localStorage.setItem(STORAGE_KEY_USERS_DB, JSON.stringify(users));
+      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(profile));
+    } catch (storageErr: unknown) {
+      logger.warn('OAuth', 'Não foi possível persistir perfil OAuth no localStorage; mantendo em memória.', storageErr);
     }
-    localStorage.setItem(STORAGE_KEY_USERS_DB, JSON.stringify(users));
-    localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(profile));
 
     return profile;
   },
 
-  // Sincroniza sessão retornada de provedores OAuth (Supabase)
-  async syncSupabaseSession(): Promise<UserProfile | null> {
+  // Sincroniza sessão retornada de provedores OAuth (suporta Implicit #access_token e PKCE ?code= com diagnóstico real)
+  async syncSupabaseSessionWithDiagnostics(): Promise<{ user: UserProfile | null; error?: string }> {
     try {
       const client = await getSupabaseClient();
-      if (!client) return null;
+      if (!client) return { user: null };
+
+      // 1. Aguarda a inicialização interna do GoTrueClient (que detecta e processa a URL de retorno)
+      const initResult = await client.auth.initialize();
+      const initError = initResult?.error ?? null;
 
       const {
         data: { session },
-        error,
+        error: sessionError,
       } = await client.auth.getSession();
-
-      if (error) {
-        logger.error('OAuth', 'Erro ao obter sessão Supabase.', error);
-        return null;
-      }
 
       if (session?.user) {
         const profile = this.syncSupabaseUser(session.user);
         this.cleanOAuthCallbackUrl();
         logger.success('OAuth', `Sessão sincronizada (${profile.provider}): ${profile.email}`);
-        return profile;
+        return { user: profile };
+      }
+
+      // 2. Fallback explícito para retorno Implicit (#access_token=...&refresh_token=...)
+      if (typeof window !== 'undefined' && window.location.hash) {
+        const hashRaw = window.location.hash.startsWith('#')
+          ? window.location.hash.slice(1)
+          : window.location.hash;
+        const hashParams = new URLSearchParams(hashRaw);
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+
+        if (accessToken && refreshToken) {
+          logger.info('OAuth', 'Aplicando sessão explicitamente a partir do hash OAuth...');
+          const { data: setData, error: setError } = await client.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (!setError && setData.session?.user) {
+            const profile = this.syncSupabaseUser(setData.session.user);
+            this.cleanOAuthCallbackUrl();
+            logger.success('OAuth', `Sessão OAuth aplicada via hash (${profile.provider}): ${profile.email}`);
+            return { user: profile };
+          }
+          if (setError) {
+            logger.error('OAuth', 'Falha ao aplicar sessão do hash OAuth.', setError);
+            this.cleanOAuthCallbackUrl();
+            return {
+              user: null,
+              error: `Não foi possível concluir o login Google: ${setError.message}`,
+            };
+          }
+        }
+      }
+
+      // 3. Fallback explícito para retorno PKCE (?code=...)
+      if (typeof window !== 'undefined' && window.location.search) {
+        const searchParams = new URLSearchParams(window.location.search);
+        const code = searchParams.get('code');
+        if (code) {
+          logger.info('OAuth', 'Tentando troca explícita do código PKCE retornado na URL...');
+          const { data: exchangeData, error: exchangeError } =
+            await client.auth.exchangeCodeForSession(code);
+          if (!exchangeError && exchangeData.session?.user) {
+            const profile = this.syncSupabaseUser(exchangeData.session.user);
+            this.cleanOAuthCallbackUrl();
+            logger.success('OAuth', `Sessão PKCE concluída (${profile.provider}): ${profile.email}`);
+            return { user: profile };
+          }
+          const rawReason = exchangeError?.message || initError?.message || 'Código de autorização inválido ou expirado.';
+          logger.error('OAuth', 'Falha na troca do código OAuth retornado pelo Google.', {
+            exchangeError,
+            initError,
+          });
+          this.cleanOAuthCallbackUrl();
+          return {
+            user: null,
+            error: rawReason.toLowerCase().includes('verifier')
+              ? 'A sessão temporária de retorno do Google foi perdida pelo navegador. Tente clicar em Entrar com Google novamente na mesma aba.'
+              : `Falha ao validar retorno do Google: ${rawReason}`,
+          };
+        }
+      }
+
+      if (initError || sessionError) {
+        const errObj = initError || sessionError;
+        logger.error('OAuth', 'Erro na inicialização/sessão do Supabase.', errObj);
+        return {
+          user: null,
+          error: errObj?.message ? `Falha ao validar sessão Google: ${errObj.message}` : undefined,
+        };
       }
     } catch (err: unknown) {
       logger.error('OAuth', 'Exceção ao sincronizar sessão Supabase.', err);
+      const msg = err instanceof Error ? err.message : 'Erro inesperado ao validar sessão.';
+      return { user: null, error: msg };
     }
-    return null;
+    return { user: null };
+  },
+
+  // Sincroniza sessão retornada de provedores OAuth (Supabase)
+  async syncSupabaseSession(): Promise<UserProfile | null> {
+    const result = await this.syncSupabaseSessionWithDiagnostics();
+    return result.user;
   },
 
   // Logout

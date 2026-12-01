@@ -206,10 +206,10 @@ export const App: React.FC = () => {
 
           if (session?.user) {
             const suUser = authService.syncSupabaseUser(session.user);
-            authService.cleanOAuthCallbackUrl();
             const store = useAppStore.getState();
             store.setOauthError(null);
             store.setUser(suUser);
+            authService.cleanOAuthCallbackUrl();
             setIsCheckingAuth(false);
           } else if (event === 'SIGNED_OUT') {
             const currentUser = useAppStore.getState().user;
@@ -221,12 +221,14 @@ export const App: React.FC = () => {
 
         unsubscribeSupabase = () => subscription.unsubscribe();
 
-        // Sincroniza a sessão atual (inclui conclusão do fluxo PKCE ?code=...)
-        const suUser = await authService.syncSupabaseSession();
+        // Sincroniza a sessão atual (suporta retorno Implicit #access_token e PKCE ?code= com erro visível)
+        const { user: suUser, error: syncError } = await authService.syncSupabaseSessionWithDiagnostics();
         if (suUser && isMounted) {
           const store = useAppStore.getState();
           store.setOauthError(null);
           store.setUser(suUser);
+        } else if (syncError && isMounted) {
+          useAppStore.getState().setOauthError(syncError);
         }
       } catch (err: unknown) {
         logger.error('OAuth', 'Erro ao verificar sessão Supabase.', err);

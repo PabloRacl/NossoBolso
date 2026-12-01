@@ -74,13 +74,13 @@ export async function getSupabaseClient(): Promise<SupabaseClient | null> {
       const { createClient } = await import('@supabase/supabase-js');
       cachedClient = createClient(supabaseUrl, supabaseAnonKey, {
         auth: {
-          flowType: 'pkce',
+          flowType: 'implicit',
           detectSessionInUrl: true,
           persistSession: true,
           autoRefreshToken: true,
         },
       });
-      logger.debug('Supabase', 'Cliente singleton inicializado (PKCE + detectSessionInUrl).');
+      logger.debug('Supabase', 'Cliente singleton inicializado (OAuth SPA + detectSessionInUrl).');
       return cachedClient;
     } catch (error: unknown) {
       logger.error('Supabase', 'Falha ao inicializar o cliente Supabase.', error);
