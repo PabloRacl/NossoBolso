@@ -282,3 +282,22 @@
 [data-theme="crimson"] .border-\[\#00FF88\]\/50 {
   border-color: rgba(255, 77, 109, 0.4) !important;
 }
+
+/* 3D Book Page Turn Utilities */
+.perspective-book {
+  perspective: 1600px;
+  perspective-origin: center center;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.book-spine-crease {
+  box-shadow: inset -15px 0 25px -10px rgba(0, 0, 0, 0.75), inset 2px 0 6px rgba(16, 185, 129, 0.08);
+}

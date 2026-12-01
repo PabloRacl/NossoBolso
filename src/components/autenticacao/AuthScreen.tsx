@@ -80,11 +80,11 @@ export const AuthScreen: React.FC = () => {
     return () => window.removeEventListener('resize', checkDesktop);
   }, []);
 
-  // Transição automática silenciosa de 3 segundos
+  // Transição automática suave
   useEffect(() => {
     const timer = setTimeout(() => {
       setIsIntroPhase(false);
-    }, 3000);
+    }, 2500);
 
     return () => clearTimeout(timer);
   }, []);
@@ -244,48 +244,84 @@ export const AuthScreen: React.FC = () => {
       </div>
 
       {/* Main Container */}
-      <div className="relative w-full max-w-6xl xl:max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-center lg:justify-between gap-8 lg:gap-12 z-10 py-6 px-4">
-        {/* Left Column: Hero & Live Dashboard */}
+      <div className="relative w-full max-w-6xl xl:max-w-7xl mx-auto grid grid-cols-1 grid-rows-1 lg:flex lg:flex-row items-center justify-center lg:justify-between gap-8 lg:gap-12 z-10 py-6 px-4 perspective-book preserve-3d">
+        {/* Coluna 1: Vitrine & Live Preview */}
         <motion.div
           animate={{
-            x: isIntroPhase && isDesktop ? 260 : 0,
-            opacity: !isDesktop && !isIntroPhase ? 0 : 1,
+            x: isDesktop ? (isIntroPhase ? 260 : 0) : 0,
+            rotateY: !isDesktop ? (isIntroPhase ? 0 : -95) : 0,
+            opacity: !isDesktop ? (isIntroPhase ? 1 : 0) : 1,
+            scale: !isDesktop ? (isIntroPhase ? 1 : 0.94) : 1,
           }}
-          transition={{ duration: 1.35, ease: [0.16, 1, 0.3, 1] }}
-          className={`w-full max-w-md mx-auto lg:w-[480px] xl:w-[520px] shrink-0 ${
-            !isDesktop && !isIntroPhase ? 'hidden' : 'block'
+          transition={{ duration: 1.4, ease: [0.35, 0.05, 0.25, 1] }}
+          className={`col-start-1 row-start-1 lg:col-auto lg:row-auto w-full max-w-md mx-auto lg:w-[480px] xl:w-[520px] shrink-0 origin-left preserve-3d ${
+            !isDesktop && !isIntroPhase ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
+          {/* Sombra da dobra no mobile conforme vira para a esquerda */}
+          {!isDesktop && (
+            <motion.div
+              animate={{ opacity: isIntroPhase ? 0 : 0.85 }}
+              transition={{ duration: 1.2, ease: 'easeIn' }}
+              className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-transparent pointer-events-none rounded-3xl z-30"
+            />
+          )}
           <AuthLiveDashboard />
         </motion.div>
 
-        {/* Right Column: Auth Card */}
+        {/* Coluna 2: Card de Autenticação */}
         <motion.div
           animate={{
             opacity: isIntroPhase ? 0 : 1,
-            scale: isIntroPhase ? 0.88 : 1,
-            filter: isIntroPhase ? 'brightness(0) blur(28px)' : 'brightness(1) blur(0px)',
-            y: isIntroPhase ? 30 : 0,
+            rotateY: isDesktop ? (isIntroPhase ? -75 : 0) : 0,
+            scale: isIntroPhase ? 0.92 : 1,
+            filter: isIntroPhase ? 'brightness(0.4) blur(10px)' : 'brightness(1) blur(0px)',
+            y: isIntroPhase ? 20 : 0,
           }}
-          transition={{ duration: 1.3, delay: isIntroPhase ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
-          className={`relative w-full max-w-md mx-auto lg:w-[440px] shrink-0 ${
+          transition={{
+            duration: 1.4,
+            delay: isIntroPhase ? 0 : 0.2,
+            ease: [0.35, 0.05, 0.25, 1],
+          }}
+          className={`col-start-1 row-start-1 lg:col-auto lg:row-auto relative w-full max-w-md mx-auto lg:w-[440px] shrink-0 origin-left preserve-3d ${
             isIntroPhase ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
+          {/* Brilho Ambiente de Fundo */}
           <motion.div
             animate={{
               opacity: isIntroPhase ? 0 : 0.45,
               scale: isIntroPhase ? 0.6 : 1.15,
             }}
-            transition={{ duration: 1.5, delay: isIntroPhase ? 0 : 0.35, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 1.4, delay: isIntroPhase ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
             className="absolute -inset-6 bg-gradient-to-tr from-emerald-500/25 via-teal-500/20 to-cyan-500/25 rounded-[40px] blur-[90px] pointer-events-none"
           />
 
-          <div className="relative bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-[0_0_70px_rgba(16,185,129,0.15)] backdrop-blur-2xl overflow-hidden group hover:border-emerald-500/40 transition-all">
+          <div className="relative bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-[0_0_70px_rgba(16,185,129,0.15)] backdrop-blur-2xl overflow-hidden group hover:border-emerald-500/40 transition-all book-spine-crease">
+            {/* Vinco de Sombra da Lombada */}
+            <div className="absolute left-0 inset-y-0 w-6 bg-gradient-to-r from-black/50 via-black/15 to-transparent pointer-events-none rounded-l-3xl z-20" />
+
+            {/* Sombra Dinâmica da Folha Virando */}
+            <motion.div
+              animate={{ opacity: isIntroPhase ? 0.95 : 0 }}
+              transition={{ duration: 2.0, delay: isDesktop ? 0.1 : 0, ease: 'easeOut' }}
+              className="absolute inset-0 bg-gradient-to-r from-black/90 via-slate-950/60 to-transparent pointer-events-none rounded-3xl z-20"
+            />
+
+            {/* Brilho Especular Passando pela Página */}
+            <motion.div
+              animate={{
+                opacity: isIntroPhase ? 0 : [0, 0.45, 0],
+                x: isIntroPhase ? '-100%' : '100%',
+              }}
+              transition={{ duration: 2.2, delay: 0.35, ease: 'easeInOut' }}
+              className="absolute inset-0 bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent pointer-events-none rounded-3xl z-20"
+            />
+
             {/* Top Glow Bar */}
             <motion.div
               animate={{ opacity: isIntroPhase ? 0 : 1, width: isIntroPhase ? '0%' : '100%' }}
-              transition={{ duration: 1.1, delay: isIntroPhase ? 0 : 0.5, ease: 'easeOut' }}
+              transition={{ duration: 1.1, delay: isIntroPhase ? 0 : 0.4, ease: 'easeOut' }}
               className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500 shadow-[0_0_20px_rgba(16,185,129,0.7)]"
             />
 

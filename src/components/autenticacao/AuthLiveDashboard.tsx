@@ -22,16 +22,6 @@ export const AuthLiveDashboard: React.FC = () => {
     <div className="w-full space-y-4 select-none">
       {/* Cabeçalho Hero */}
       <div className="space-y-3 flex flex-col items-center text-center">
-        <motion.div
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold tracking-wide uppercase shadow-[0_0_15px_rgba(16,185,129,0.15)]"
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <Sparkles className="w-3.5 h-3.5" />
-          NossoBolso OS • Inteligência Financeira
-        </motion.div>
-
         <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-black tracking-tight text-white leading-[1.15] text-center">
           Sua vida financeira <br />
           <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent drop-shadow-[0_0_35px_rgba(16,185,129,0.35)]">
