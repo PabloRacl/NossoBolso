@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { Transaction, Category, Wallet, Goal, DebtContract, Budget, RecurringTransaction, PantryItem, VehicleRecord, Vehicle, ComponentSpec } from '../tipos';
+import { logger } from '../utilidades/logger';
 
 export class NossoBolsoDB extends Dexie {
   transactions!: Table<Transaction>;
@@ -341,6 +342,6 @@ export async function generateFullTestDataset() {
   ];
   await db.pantryItems.bulkAdd(testPantryItems);
 
-  console.log('✅ Banco de Dados de Testes gerado com sucesso!');
+  logger.info('DB', 'Banco de Dados de demonstração gerado com sucesso.');
 }
 

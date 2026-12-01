@@ -1,6 +1,14 @@
 import { db } from './db';
 import { Transaction, Wallet, Category, Goal, DebtContract, Budget, RecurringTransaction, PantryItem, VehicleRecord, Vehicle } from '../tipos';
 import { getErrorMessage } from '../utilidades/errorUtils';
+import {
+  FILE_UPLOAD_LIMITS,
+  validateUploadedFile,
+  safeJsonParse,
+  validateFinancialAmount,
+} from '../utilidades/fileSecurityUtils';
+import { auditLogService } from './auditLogService';
+import { logger } from '../utilidades/logger';
 
 export interface BackupPayload {
   version: string;
@@ -63,6 +71,21 @@ export async function exportDatabaseJSON(): Promise<void> {
 }
 
 export async function importDatabaseJSON(file: File): Promise<{ success: boolean; message: string; count: number }> {
+  const fileCheck = validateUploadedFile(file, {
+    allowedExtensions: ['.json'],
+    allowedMimeTypes: ['application/json', 'text/json', 'text/plain'],
+    maxSizeBytes: FILE_UPLOAD_LIMITS.BACKUP_JSON_MAX_BYTES,
+    label: 'Backup JSON',
+  });
+
+  if (!fileCheck.valid) {
+    return {
+      success: false,
+      message: fileCheck.error || 'Arquivo de backup inválido.',
+      count: 0,
+    };
+  }
+
   return new Promise((resolve) => {
     const reader = new FileReader();
 
@@ -74,13 +97,43 @@ export async function importDatabaseJSON(file: File): Promise<{ success: boolean
           return;
         }
 
-        const payload: BackupPayload = JSON.parse(text);
-        if (!payload.data || typeof payload.data !== 'object' || !Array.isArray(payload.data.transactions)) {
+        const payload = safeJsonParse<BackupPayload>(text);
+        if (!payload || !payload.data || typeof payload.data !== 'object' || !Array.isArray(payload.data.transactions)) {
           resolve({ success: false, message: 'Formato de arquivo de backup inválido.', count: 0 });
           return;
         }
 
         const { data } = payload;
+
+        // Validação de integridade financeira dos lançamentos antes de gravar
+        const sanitizedTransactions: Transaction[] = [];
+        for (const tx of data.transactions) {
+          if (!tx || typeof tx !== 'object' || typeof tx.id !== 'string' || typeof tx.description !== 'string') {
+            continue;
+          }
+          const amountCheck = validateFinancialAmount(tx.amount, { allowZero: true });
+          if (!amountCheck.valid || (tx.type !== 'income' && tx.type !== 'expense')) {
+            continue;
+          }
+          sanitizedTransactions.push({
+            ...tx,
+            description: tx.description.trim().slice(0, 300),
+            amount: amountCheck.normalized,
+          });
+        }
+
+        const sanitizedWallets: Wallet[] = Array.isArray(data.wallets)
+          ? data.wallets
+              .filter((w) => w && typeof w.id === 'string' && typeof w.name === 'string')
+              .map((w) => {
+                const bal = validateFinancialAmount(w.balance, { allowZero: true, allowNegative: true });
+                return {
+                  ...w,
+                  name: w.name.trim().slice(0, 120),
+                  balance: bal.valid ? bal.normalized : 0,
+                };
+              })
+          : [];
 
         // Transactional clear & re-population
         await db.transaction('rw', [
@@ -106,19 +159,25 @@ export async function importDatabaseJSON(file: File): Promise<{ success: boolean
           await db.vehicleRecords.clear();
           await db.vehicles.clear();
 
-          if (data.wallets?.length) await db.wallets.bulkAdd(data.wallets);
-          if (data.categories?.length) await db.categories.bulkAdd(data.categories);
-          if (data.transactions?.length) await db.transactions.bulkAdd(data.transactions);
-          if (data.goals?.length) await db.goals.bulkAdd(data.goals);
-          if (data.debtContracts?.length) await db.debtContracts.bulkAdd(data.debtContracts);
-          if (data.budgets?.length) await db.budgets.bulkAdd(data.budgets);
-          if (data.recurringTransactions?.length) await db.recurringTransactions.bulkAdd(data.recurringTransactions);
-          if (data.pantryItems?.length) await db.pantryItems.bulkAdd(data.pantryItems);
-          if (data.vehicleRecords?.length) await db.vehicleRecords.bulkAdd(data.vehicleRecords);
-          if (data.vehicles?.length) await db.vehicles.bulkAdd(data.vehicles);
+          if (sanitizedWallets.length) await db.wallets.bulkAdd(sanitizedWallets);
+          if (Array.isArray(data.categories) && data.categories.length) await db.categories.bulkAdd(data.categories);
+          if (sanitizedTransactions.length) await db.transactions.bulkAdd(sanitizedTransactions);
+          if (Array.isArray(data.goals) && data.goals.length) await db.goals.bulkAdd(data.goals);
+          if (Array.isArray(data.debtContracts) && data.debtContracts.length) await db.debtContracts.bulkAdd(data.debtContracts);
+          if (Array.isArray(data.budgets) && data.budgets.length) await db.budgets.bulkAdd(data.budgets);
+          if (Array.isArray(data.recurringTransactions) && data.recurringTransactions.length) await db.recurringTransactions.bulkAdd(data.recurringTransactions);
+          if (Array.isArray(data.pantryItems) && data.pantryItems.length) await db.pantryItems.bulkAdd(data.pantryItems);
+          if (Array.isArray(data.vehicleRecords) && data.vehicleRecords.length) await db.vehicleRecords.bulkAdd(data.vehicleRecords);
+          if (Array.isArray(data.vehicles) && data.vehicles.length) await db.vehicles.bulkAdd(data.vehicles);
         });
 
-        const totalItems = (data.transactions?.length || 0) + (data.wallets?.length || 0);
+        const totalItems = sanitizedTransactions.length + sanitizedWallets.length;
+        auditLogService.log('backup_restore', `Backup restaurado (${totalItems} registros válidos).`, {
+          fileName: file.name,
+          transactions: sanitizedTransactions.length,
+          wallets: sanitizedWallets.length,
+        });
+
         resolve({
           success: true,
           message: `Restauração concluída com sucesso! ${totalItems} registros importados.`,
@@ -126,7 +185,7 @@ export async function importDatabaseJSON(file: File): Promise<{ success: boolean
         });
       } catch (err: unknown) {
         const errorMsg = getErrorMessage(err);
-        console.error('Erro na importação do backup:', err);
+        logger.error('DB', 'Erro na importação do backup.', err);
         resolve({ success: false, message: `Falha ao processar backup: ${errorMsg}`, count: 0 });
       }
     };

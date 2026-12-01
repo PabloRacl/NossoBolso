@@ -23,7 +23,8 @@ export const VerifyCodeForm: React.FC<VerifyCodeFormProps> = ({
   onResendSuccess,
   onChangeEmail,
 }) => {
-  const [verificationCode, setVerificationCode] = useState(simulatedToken || '');
+  const allowDevSimulation = Boolean(import.meta.env.DEV) && !emailService.isRealEmailConfigured();
+  const [verificationCode, setVerificationCode] = useState(allowDevSimulation ? (simulatedToken || '') : '');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -68,7 +69,7 @@ export const VerifyCodeForm: React.FC<VerifyCodeFormProps> = ({
       onSubmit={handleSubmit}
       className="space-y-4"
     >
-      {/* Banner de Envio Real de E-mail ou Simulação */}
+      {/* Banner de Envio Real de E-mail ou Simulação (somente em desenvolvimento) */}
       {emailService.isRealEmailConfigured() ? (
         <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs space-y-1.5 backdrop-blur-md">
           <div className="flex items-center gap-2 font-bold text-emerald-400">
@@ -79,22 +80,32 @@ export const VerifyCodeForm: React.FC<VerifyCodeFormProps> = ({
             Enviamos o código de verificação de 6 dígitos. Acesse sua caixa de entrada (ou pasta de Spam) para copiar seu código.
           </p>
         </div>
-      ) : (
+      ) : allowDevSimulation ? (
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs space-y-1.5 backdrop-blur-md">
           <div className="flex items-center gap-2 font-bold text-amber-400">
             <Mail className="w-4 h-4 shrink-0" />
-            <span>Código de Ativação da sua Conta</span>
+            <span>Código de Ativação (Modo Desenvolvimento)</span>
           </div>
           <p className="text-[11px] text-slate-300 leading-relaxed">
-            Como o servidor de e-mails está em modo local, o código de 6 dígitos gerado para <strong>{email}</strong> é:{' '}
+            Ambiente local sem SMTP configurado. Código gerado para <strong>{email}</strong>:{' '}
             <button
               type="button"
               onClick={() => simulatedToken && setVerificationCode(simulatedToken)}
               className="text-emerald-400 text-sm font-black tracking-widest bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/30 hover:bg-emerald-500/30 transition-all cursor-pointer"
               title="Clique para preencher o código automaticamente"
             >
-              {simulatedToken || '849201'}
+              {simulatedToken || '------'}
             </button>
+          </p>
+        </div>
+      ) : (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center gap-2 font-bold text-rose-400">
+            <Mail className="w-4 h-4 shrink-0" />
+            <span>Serviço de e-mail indisponível</span>
+          </div>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            Por segurança, códigos de ativação não são exibidos na tela em produção. Configure o provedor de e-mail ou utilize o login oficial com Google.
           </p>
         </div>
       )}

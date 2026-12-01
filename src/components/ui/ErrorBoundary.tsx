@@ -1,6 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { AlertOctagon, RotateCcw, Download, ShieldAlert } from 'lucide-react';
+import { AlertOctagon, RotateCcw, Download } from 'lucide-react';
 import { Button } from './Button';
+import { logger } from '../../utilidades/logger';
 
 interface Props {
   children: ReactNode;
@@ -25,7 +26,10 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    console.error('ErrorBoundary capturou uma falha de renderização:', error, errorInfo);
+    logger.error('App', 'ErrorBoundary capturou uma falha de renderização.', {
+      message: error.message,
+      componentStack: import.meta.env.DEV ? errorInfo.componentStack : '[oculto em produção]',
+    });
   }
 
   private handleReload = (): void => {
@@ -86,10 +90,10 @@ export class ErrorBoundary extends Component<Props, State> {
               </p>
             </div>
 
-            {this.state.error?.message && (
+            {import.meta.env.DEV && this.state.error?.message && (
               <div className="w-full p-3 bg-[#0A0B0E] border border-[#1E293B] rounded-xl text-left">
                 <span className="text-[10px] font-black uppercase text-[#FF4D6D] block mb-1">
-                  Detalhes Técnicos:
+                  Detalhes Técnicos (Desenvolvimento):
                 </span>
                 <code className="text-xs text-[#94A3B8] font-mono break-all line-clamp-3">
                   {this.state.error.message}

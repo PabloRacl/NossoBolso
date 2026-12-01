@@ -48,8 +48,12 @@ export default defineConfig(({ mode }) => {
       port: 3000,
       open: true,
     },
+    esbuild: {
+      drop: mode === 'production' ? ['debugger'] : [],
+    },
     build: {
       target: 'es2020',
+      sourcemap: false,
       chunkSizeWarningLimit: 1000,
       rollupOptions: {
         output: {

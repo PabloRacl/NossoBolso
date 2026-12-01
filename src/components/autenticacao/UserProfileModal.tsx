@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../estado/useAppStore';
 import { authService } from '../../servicos/authService';
+import { getErrorMessage } from '../../utilidades/errorUtils';
 import { UserAvatar } from '../ui/UserAvatar';
 
 export const UserProfileModal: React.FC = () => {
@@ -52,8 +53,12 @@ export const UserProfileModal: React.FC = () => {
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPassword || newPassword.length < 6) {
-      setMessage({ type: 'error', text: 'A nova senha deve ter no mínimo 6 caracteres.' });
+    if (!currentPassword) {
+      setMessage({ type: 'error', text: 'Por favor, informe sua senha atual.' });
+      return;
+    }
+    if (!newPassword || newPassword.length < 8) {
+      setMessage({ type: 'error', text: 'A nova senha deve ter no mínimo 8 caracteres, com letras e números.' });
       return;
     }
 
@@ -61,13 +66,18 @@ export const UserProfileModal: React.FC = () => {
     setMessage(null);
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      setMessage({ type: 'success', text: 'Senha alterada com sucesso!' });
+      const updatedUser = await authService.changePassword({
+        email: user.email,
+        currentPassword,
+        newPassword,
+      });
+      setUser(updatedUser);
+      setMessage({ type: 'success', text: 'Senha alterada com segurança e criptografada com PBKDF2!' });
       setCurrentPassword('');
       setNewPassword('');
       setIsChangingPassword(false);
-    } catch {
-      setMessage({ type: 'error', text: 'Erro ao alterar a senha. Tente novamente.' });
+    } catch (err: unknown) {
+      setMessage({ type: 'error', text: getErrorMessage(err, 'Erro ao alterar a senha. Tente novamente.') });
     } finally {
       setLoading(false);
     }
@@ -249,8 +259,8 @@ export const UserProfileModal: React.FC = () => {
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         required
-                        minLength={6}
-                        placeholder="Mínimo 6 caracteres"
+                        minLength={8}
+                        placeholder="Mínimo 8 caracteres (letras e números)"
                         className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                       />
                     </div>

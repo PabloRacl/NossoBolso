@@ -10,6 +10,7 @@ import {
 import {
   hashPassword,
   verifyPassword,
+  validatePasswordStrength,
   checkRateLimit,
   recordFailedAttempt,
   resetRateLimit,
@@ -17,6 +18,7 @@ import {
 } from '../utilidades/securityUtils';
 import { getSafeDicebearAvatar } from '../utilidades/avatarUtils';
 import { logger } from '../utilidades/logger';
+import { auditLogService } from './auditLogService';
 
 const STORAGE_KEY_USER = 'nossobolso_auth_user';
 const STORAGE_KEY_USERS_DB = 'nossobolso_registered_users';
@@ -89,6 +91,11 @@ export const authService = {
     // 1. Proteção de Rate Limiting contra Força Bruta
     const rateCheck = checkRateLimit(`login:${normalizedEmail}`, 5, 120000);
     if (!rateCheck.allowed) {
+      auditLogService.logSecurityEvent(
+        'warning',
+        `Rate limit acionado em login para ${normalizedEmail}.`,
+        { email: normalizedEmail, retryAfterSeconds: rateCheck.retryAfterSeconds }
+      );
       throw new Error(`Muitas tentativas consecutivas de acesso. Aguarde ${rateCheck.retryAfterSeconds} segundos para tentar novamente.`);
     }
 
@@ -180,12 +187,22 @@ export const authService = {
       const INSECURE_DEFAULT_HASH = '09fba8ef3f0ecb4ddc60dbfdf0a7bf7406a57e9a622a7372a05d663684f6f6a5';
       if (existing.passwordHash === INSECURE_DEFAULT_HASH || !existing.passwordHash || password === '123456') {
         recordFailedAttempt(`login:${normalizedEmail}`, 5, 120000);
+        auditLogService.logSecurityEvent(
+          'critical',
+          `Tentativa bloqueada de acesso com senha legada fraca (${normalizedEmail}).`,
+          { email: normalizedEmail }
+        );
         throw new Error('Esta conta utiliza uma senha legada descontinuada. Por segurança, utilize a opção "Esqueci minha senha" para cadastrar uma nova senha forte.');
       }
 
       const isPasswordCorrect = await verifyPassword(password, existing.passwordHash);
       if (!isPasswordCorrect) {
         recordFailedAttempt(`login:${normalizedEmail}`, 5, 120000);
+        auditLogService.logSecurityEvent(
+          'warning',
+          `Falha de autenticação (senha incorreta) para ${normalizedEmail}.`,
+          { email: normalizedEmail }
+        );
         throw new Error('E-mail ou senha incorretos.');
       }
 
@@ -218,8 +235,12 @@ export const authService = {
     if (!normalizedEmail || !normalizedEmail.includes('@')) {
       throw new Error('Por favor, informe um e-mail válido.');
     }
-    if (!password || password.length < 8 || !/\d/.test(password) || !/[a-zA-Z]/.test(password)) {
+    if (!password) {
       throw new Error('A senha deve conter no mínimo 8 caracteres, incluindo letras e números.');
+    }
+    const passwordCheck = validatePasswordStrength(password);
+    if (!passwordCheck.valid) {
+      throw new Error(passwordCheck.reason || 'A senha deve conter no mínimo 8 caracteres, incluindo letras e números.');
     }
 
     const rateCheck = checkRateLimit(`register:${normalizedEmail}`, 5, 120000);
@@ -478,8 +499,11 @@ export const authService = {
       throw new Error('Este código de redefinição expirou. Solicite um novo código de recuperação.');
     }
 
-    if (newPassword && (newPassword.length < 8 || !/\d/.test(newPassword) || !/[a-zA-Z]/.test(newPassword))) {
-      throw new Error('A nova senha deve ter no mínimo 8 caracteres, incluindo letras e números.');
+    if (newPassword) {
+      const strength = validatePasswordStrength(newPassword);
+      if (!strength.valid) {
+        throw new Error(strength.reason || 'A nova senha deve ter no mínimo 8 caracteres, incluindo letras e números.');
+      }
     }
 
     resetRateLimit(`reset_exec:${normalizedEmail}`);
@@ -509,6 +533,94 @@ export const authService = {
     users[userIndex] = updatedUser;
     localStorage.setItem(STORAGE_KEY_USERS_DB, JSON.stringify(users));
     localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(updatedUser));
+    auditLogService.logSecurityEvent('info', `Senha redefinida via token temporário para ${normalizedEmail}.`, {
+      email: normalizedEmail,
+    });
+
+    return updatedUser;
+  },
+
+  // Alteração autenticada de senha (exige validação da senha atual + política forte + PBKDF2)
+  async changePassword({
+    email,
+    currentPassword,
+    newPassword,
+  }: {
+    email: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<UserProfile> {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const rateCheck = checkRateLimit(`change_pw:${normalizedEmail}`, 5, 180000);
+    if (!rateCheck.allowed) {
+      auditLogService.logSecurityEvent(
+        'warning',
+        `Rate limit acionado em alteração de senha para ${normalizedEmail}.`,
+        { email: normalizedEmail }
+      );
+      throw new Error(`Muitas tentativas incorretas. Tente novamente em ${rateCheck.retryAfterSeconds} segundos.`);
+    }
+
+    if (!currentPassword) {
+      throw new Error('Por favor, informe sua senha atual.');
+    }
+
+    const strength = validatePasswordStrength(newPassword);
+    if (!strength.valid) {
+      throw new Error(strength.reason || 'A nova senha deve conter no mínimo 8 caracteres, incluindo letras e números.');
+    }
+
+    if (currentPassword.trim() === newPassword.trim()) {
+      throw new Error('A nova senha deve ser diferente da senha atual.');
+    }
+
+    const users = getSavedUsers();
+    const userIndex = users.findIndex((u) => u.email.toLowerCase() === normalizedEmail);
+    if (userIndex === -1) {
+      throw new Error('Conta não encontrada no banco local.');
+    }
+
+    const targetUser = users[userIndex];
+    if (!targetUser.passwordHash) {
+      throw new Error('Esta conta utiliza login social e não possui senha local cadastrada.');
+    }
+
+    const isCurrentValid = await verifyPassword(currentPassword, targetUser.passwordHash);
+    if (!isCurrentValid) {
+      recordFailedAttempt(`change_pw:${normalizedEmail}`, 5, 180000);
+      auditLogService.logSecurityEvent(
+        'warning',
+        `Senha atual incorreta durante tentativa de troca de senha (${normalizedEmail}).`,
+        { email: normalizedEmail }
+      );
+      throw new Error('A senha atual informada está incorreta.');
+    }
+
+    resetRateLimit(`change_pw:${normalizedEmail}`);
+    const newHash = await hashPassword(newPassword);
+
+    if (isSupabaseConfigured) {
+      try {
+        const client = await getSupabaseClient();
+        if (client) {
+          await client.auth.updateUser({ password: newPassword });
+        }
+      } catch (err: unknown) {
+        logger.warn('Supabase', 'Não foi possível sincronizar a troca de senha na nuvem.', err);
+      }
+    }
+
+    const updatedUser: UserProfile = {
+      ...targetUser,
+      passwordHash: newHash,
+    };
+
+    users[userIndex] = updatedUser;
+    localStorage.setItem(STORAGE_KEY_USERS_DB, JSON.stringify(users));
+    localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(updatedUser));
+    auditLogService.logSecurityEvent('info', `Senha alterada com sucesso para ${normalizedEmail}.`, {
+      email: normalizedEmail,
+    });
 
     return updatedUser;
   },

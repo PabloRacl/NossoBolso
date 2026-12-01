@@ -7,18 +7,34 @@ import { OFXTransaction } from '../../tipos';
 import { db } from '../../servicos/db';
 import { formatBRL } from '../../utilidades/formatters';
 import { formatDate } from '../../utilidades/dateUtils';
-import { Upload, FileText, CheckCircle, HelpCircle } from 'lucide-react';
+import { FILE_UPLOAD_LIMITS, validateUploadedFile } from '../../utilidades/fileSecurityUtils';
+import { Upload, FileText, CheckCircle, HelpCircle, AlertCircle } from 'lucide-react';
 
 export const OfxImportModal: React.FC = () => {
   const { isOfxModalOpen, setOfxModalOpen } = useAppStore();
   const [parsedItems, setParsedItems] = useState<OFXTransaction[]>([]);
   const [fileName, setFileName] = useState('');
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDone, setIsDone] = useState(false);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const validation = validateUploadedFile(file, {
+      allowedExtensions: ['.ofx', '.xml'],
+      maxSizeBytes: FILE_UPLOAD_LIMITS.OFX_MAX_BYTES,
+      label: 'Extrato OFX',
+    });
+
+    if (!validation.valid) {
+      setUploadError(validation.error || 'Arquivo OFX inválido.');
+      setParsedItems([]);
+      setFileName('');
+      return;
+    }
+
+    setUploadError(null);
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = (evt) => {
@@ -90,6 +106,13 @@ export const OfxImportModal: React.FC = () => {
           <span className="text-xs text-[#64748B] mt-1">Extrato do Nubank, Itaú, Bradesco, Inter, Santander...</span>
           <input type="file" accept=".ofx,.xml" onChange={handleFileUpload} className="hidden" />
         </label>
+
+        {uploadError && (
+          <div className="flex items-center gap-2 p-3 bg-rose-500/10 border border-rose-500/30 text-rose-400 rounded-xl font-semibold text-xs">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{uploadError}</span>
+          </div>
+        )}
 
         {isDone && (
           <div className="flex items-center gap-2 p-3 bg-[#10B981]/10 text-[#10B981] rounded-xl font-semibold text-sm">

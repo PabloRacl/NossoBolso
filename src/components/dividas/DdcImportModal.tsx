@@ -25,6 +25,11 @@ import {
 } from 'lucide-react';
 import { parseDDCText, ParsedDDCData } from '../../utilidades/ddcParser';
 import { extractTextFromPdf } from '../../servicos/pdfTextExtractor';
+import {
+  FILE_UPLOAD_LIMITS,
+  validateUploadedFile,
+  hasValidPdfSignature,
+} from '../../utilidades/fileSecurityUtils';
 
 export const DdcImportModal: React.FC = () => {
   const { isDdcModalOpen, setDdcModalOpen, isPrivacyMode } = useAppStore();
@@ -98,6 +103,18 @@ export const DdcImportModal: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const validation = validateUploadedFile(file, {
+      allowedExtensions: ['.pdf', '.txt'],
+      allowedMimeTypes: ['application/pdf', 'text/plain'],
+      maxSizeBytes: FILE_UPLOAD_LIMITS.DOCUMENT_PDF_MAX_BYTES,
+      label: 'Documento DDC',
+    });
+
+    if (!validation.valid) {
+      setParseWarning(validation.error || 'Arquivo inválido.');
+      return;
+    }
+
     setFileName(file.name);
     setIsProcessing(true);
     setParseWarning(null);
@@ -105,6 +122,12 @@ export const DdcImportModal: React.FC = () => {
     try {
       let content = '';
       if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+        const validPdf = await hasValidPdfSignature(file);
+        if (!validPdf) {
+          setParseWarning('Assinatura PDF inválida. Envie um PDF legítimo ou cole o conteúdo abaixo.');
+          setIsProcessing(false);
+          return;
+        }
         content = await extractTextFromPdf(file);
       } else {
         content = await file.text();

@@ -3,8 +3,14 @@ import { motion } from 'framer-motion';
 import { Lock, Unlock, LogOut, KeyRound, AlertCircle, Loader2, Fingerprint } from 'lucide-react';
 import { UserProfile } from '../../tipos';
 import { UserAvatar } from '../ui/UserAvatar';
-import { verifyPassword } from '../../utilidades/securityUtils';
+import {
+  verifyPassword,
+  checkRateLimit,
+  recordFailedAttempt,
+  resetRateLimit,
+} from '../../utilidades/securityUtils';
 import { authService } from '../../servicos/authService';
+import { auditLogService } from '../../servicos/auditLogService';
 import {
   isBiometricsSupported,
   isBiometricsConfiguredForUser,
@@ -79,6 +85,18 @@ export const LockScreen: React.FC<LockScreenProps> = ({ user, onUnlock, onLogout
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const rateKey = `unlock:${user.id}`;
+    const rateCheck = checkRateLimit(rateKey, 5, 120000);
+    if (!rateCheck.allowed) {
+      auditLogService.logSecurityEvent(
+        'warning',
+        `Rate limit acionado no desbloqueio da LockScreen para ${user.email}.`,
+        { userId: user.id, retryAfterSeconds: rateCheck.retryAfterSeconds }
+      );
+      setError(`Muitas tentativas incorretas. Aguarde ${rateCheck.retryAfterSeconds} segundos.`);
+      return;
+    }
+
     if (hasPassword && !password) {
       setError('Por favor, informe a senha para desbloquear.');
       return;
@@ -91,12 +109,19 @@ export const LockScreen: React.FC<LockScreenProps> = ({ user, onUnlock, onLogout
       if (hasPassword && user.passwordHash) {
         const isValid = await verifyPassword(password, user.passwordHash);
         if (!isValid) {
+          recordFailedAttempt(rateKey, 5, 120000);
+          auditLogService.logSecurityEvent(
+            'warning',
+            `Tentativa incorreta de desbloqueio na LockScreen (${user.email}).`,
+            { userId: user.id }
+          );
           setError('Senha incorreta. Tente novamente.');
           setIsLoading(false);
           return;
         }
+        resetRateLimit(rateKey);
       } else {
-        // Para contas sociais conectadas sem senha cadastrada
+        // Para contas sociais conectadas sem senha local cadastrada
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
 

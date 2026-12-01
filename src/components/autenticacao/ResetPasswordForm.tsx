@@ -55,7 +55,7 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({
       onSubmit={handleSubmit}
       className="space-y-4"
     >
-      {/* Banner de Envio Real de E-mail ou Simulação */}
+      {/* Banner de Envio Real de E-mail ou Simulação (somente em desenvolvimento) */}
       {emailService.isRealEmailConfigured() ? (
         <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs space-y-1.5 backdrop-blur-md">
           <div className="flex items-center gap-2 font-bold text-emerald-400">
@@ -63,20 +63,30 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({
             <span>Código enviado para {email}</span>
           </div>
           <p className="text-[11px] text-slate-300 leading-relaxed">
-            Enviamos o código de redefinição de 6 dígitos por e-mail. Abra sua caixa de entrada para resgatá-lo.
+            Enviamos o código de redefinição de 6 dígitos por e-mail (validade de 15 minutos). Abra sua caixa de entrada para resgatá-lo.
           </p>
         </div>
-      ) : (
+      ) : import.meta.env.DEV ? (
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs space-y-1.5 backdrop-blur-md">
           <div className="flex items-center gap-2 font-bold text-amber-400">
             <Mail className="w-4 h-4 shrink-0" />
-            <span>Simulação do Código de Redefinição</span>
+            <span>Simulação do Código de Redefinição (Dev)</span>
           </div>
           <p className="text-[11px] text-slate-300 leading-relaxed">
-            Seu código de redefinição é:{' '}
+            Seu código temporário (expira em 15 min):{' '}
             <strong className="text-emerald-400 text-sm font-black tracking-widest bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/30">
-              {simulatedToken || '742019'}
+              {simulatedToken || '------'}
             </strong>
+          </p>
+        </div>
+      ) : (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center gap-2 font-bold text-rose-400">
+            <Mail className="w-4 h-4 shrink-0" />
+            <span>Recuperação por e-mail indisponível</span>
+          </div>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            Por segurança, códigos de redefinição não são exibidos na tela em produção. Configure o provedor de e-mail para habilitar este fluxo.
           </p>
         </div>
       )}
@@ -108,8 +118,8 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
-            minLength={6}
-            placeholder="Mínimo 6 caracteres"
+            minLength={8}
+            placeholder="Mínimo 8 caracteres (letras e números)"
             className="w-full pl-10 pr-10 py-3 bg-slate-950/80 border border-slate-800 rounded-2xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all font-medium"
           />
           <button

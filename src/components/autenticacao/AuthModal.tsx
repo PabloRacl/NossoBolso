@@ -430,8 +430,8 @@ export const AuthModal: React.FC = () => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required
-                        minLength={6}
-                        placeholder="Mínimo 6 caracteres"
+                        minLength={8}
+                        placeholder="Mínimo 8 caracteres (letras e números)"
                         className="w-full pl-10 pr-10 py-3 bg-slate-950/80 border border-slate-800 rounded-2xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all font-medium"
                       />
                       <button

@@ -81,6 +81,51 @@ export function generateSecureOTP(length: number = 6): string {
     .join('');
 }
 
+const COMMON_WEAK_PASSWORDS = new Set([
+  '123456',
+  '12345678',
+  '123456789',
+  'password',
+  'password1',
+  'qwerty123',
+  'admin123',
+  'nossobolso1',
+  'abc12345',
+]);
+
+/**
+ * Comparação em tempo constante para strings hexadecimais/hashes (mitiga timing attacks).
+ */
+export function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Valida a política de força de senha do NossoBolso (mínimo 8 caracteres, letras e números,
+ * bloqueando senhas comuns conhecidas).
+ */
+export function validatePasswordStrength(password: string): { valid: boolean; reason?: string } {
+  const trimmed = (password || '').trim();
+  if (trimmed.length < 8 || !/\d/.test(trimmed) || !/[a-zA-Z]/.test(trimmed)) {
+    return {
+      valid: false,
+      reason: 'A senha deve conter no mínimo 8 caracteres, incluindo letras e números.',
+    };
+  }
+  if (COMMON_WEAK_PASSWORDS.has(trimmed.toLowerCase())) {
+    return {
+      valid: false,
+      reason: 'Esta senha é muito comum. Escolha uma combinação mais forte e exclusiva.',
+    };
+  }
+  return { valid: true };
+}
+
 /**
  * Verifica se a senha informada corresponde ao hash armazenado.
  * Suporta hashes modernos PBKDF2 (100k iterações) e preserva retrocompatibilidade com SHA-256 legado.
@@ -119,13 +164,13 @@ export async function verifyPassword(password: string, storedHash: string): Prom
       );
 
       const computedHashHex = bufferToHex(derivedBits);
-      return computedHashHex === expectedHashHex;
+      return constantTimeEqual(computedHashHex, expectedHashHex);
     }
   }
 
   // Fallback: verificação de hash legado SHA-256
   const computedLegacyHash = await legacySha256(password);
-  return computedLegacyHash === storedHash;
+  return constantTimeEqual(computedLegacyHash, storedHash);
 }
 
 interface RateLimitEntry {
@@ -133,10 +178,42 @@ interface RateLimitEntry {
   blockedUntil: number;
 }
 
-const rateLimitStore: Record<string, RateLimitEntry> = {};
+const RATE_LIMIT_STORAGE_KEY = 'nossobolso_rate_limit_state';
+const rateLimitMemoryStore: Record<string, RateLimitEntry> = {};
+
+function readRateLimitMap(): Record<string, RateLimitEntry> {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(RATE_LIMIT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, RateLimitEntry>;
+        return { ...rateLimitMemoryStore, ...parsed };
+      }
+    }
+  } catch {
+    // Fallback para memória
+  }
+  return { ...rateLimitMemoryStore };
+}
+
+function writeRateLimitMap(map: Record<string, RateLimitEntry>): void {
+  for (const key of Object.keys(rateLimitMemoryStore)) {
+    delete rateLimitMemoryStore[key];
+  }
+  Object.assign(rateLimitMemoryStore, map);
+
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(RATE_LIMIT_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignora quota/ambiente sem sessionStorage
+  }
+}
 
 /**
- * Verifica se uma chave (ex: email ou IP) está bloqueada por excesso de tentativas.
+ * Verifica se uma chave (ex: email ou ação) está bloqueada por excesso de tentativas.
+ * Estado persistido em sessionStorage para resistir a recarregamentos (F5).
  */
 export function checkRateLimit(
   key: string,
@@ -144,7 +221,8 @@ export function checkRateLimit(
   blockDurationMs: number = 120000 // 2 minutos de bloqueio
 ): { allowed: boolean; retryAfterSeconds: number } {
   const now = Date.now();
-  const entry = rateLimitStore[key];
+  const store = readRateLimitMap();
+  const entry = store[key];
 
   if (!entry) {
     return { allowed: true, retryAfterSeconds: 0 };
@@ -157,7 +235,8 @@ export function checkRateLimit(
 
   // Se o bloqueio já expirou, reseta se tiver passado do limite
   if (entry.attempts >= maxAttempts && entry.blockedUntil <= now) {
-    delete rateLimitStore[key];
+    delete store[key];
+    writeRateLimitMap(store);
     return { allowed: true, retryAfterSeconds: 0 };
   }
 
@@ -173,19 +252,23 @@ export function recordFailedAttempt(
   blockDurationMs: number = 120000
 ): void {
   const now = Date.now();
-  const entry = rateLimitStore[key] || { attempts: 0, blockedUntil: 0 };
+  const store = readRateLimitMap();
+  const entry = store[key] || { attempts: 0, blockedUntil: 0 };
 
   entry.attempts += 1;
   if (entry.attempts >= maxAttempts) {
     entry.blockedUntil = now + blockDurationMs;
   }
 
-  rateLimitStore[key] = entry;
+  store[key] = entry;
+  writeRateLimitMap(store);
 }
 
 /**
  * Reseta o contador de tentativas quando uma ação é bem-sucedida.
  */
 export function resetRateLimit(key: string): void {
-  delete rateLimitStore[key];
+  const store = readRateLimitMap();
+  delete store[key];
+  writeRateLimitMap(store);
 }

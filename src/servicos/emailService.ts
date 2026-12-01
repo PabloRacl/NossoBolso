@@ -5,6 +5,7 @@
 
 import emailjs from '@emailjs/browser';
 import { getErrorMessage } from '../utilidades/errorUtils';
+import { logger } from '../utilidades/logger';
 
 interface SendVerificationEmailParams {
   toName: string;
@@ -33,7 +34,7 @@ export const emailService = {
 
     if (serviceId && publicKey) {
       try {
-        console.log(`[EmailJS] Enviando e-mail de verificação para ${toEmail}...`);
+        logger.info('Auth', `Enviando e-mail de verificação via EmailJS para ${toEmail}.`);
         
         const response = await emailjs.send(
           serviceId,
@@ -52,7 +53,7 @@ export const emailService = {
           publicKey
         );
 
-        console.log('[EmailJS] Resposta de Sucesso:', response);
+        logger.success('Auth', 'E-mail de verificação enviado com sucesso.', { status: response.status });
 
         return {
           success: true,
@@ -61,7 +62,7 @@ export const emailService = {
         };
       } catch (err: unknown) {
         const errorMsg = getErrorMessage(err);
-        console.error('[EmailJS Error]:', err);
+        logger.error('Auth', 'Falha no envio de e-mail via EmailJS.', err);
         return {
           success: false,
           message: `Falha no envio pelo EmailJS: ${errorMsg}`,
@@ -79,9 +80,9 @@ export const emailService = {
       };
     }
 
-    // Em ambiente de desenvolvimento (DEV), registra no console para facilitar testes locais
+    // Em ambiente de desenvolvimento (DEV), registra via logger dev para facilitar testes locais
     if (import.meta.env.DEV) {
-      console.info(`[Dev Simulation] Código de verificação para ${toEmail}: ${code}`);
+      logger.debug('Auth', `Simulação DEV de verificação gerada para ${toEmail}.`);
     }
 
     return {
