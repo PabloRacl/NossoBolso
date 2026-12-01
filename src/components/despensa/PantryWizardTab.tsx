@@ -57,7 +57,7 @@ export const PantryWizardTab: React.FC<PantryWizardTabProps> = ({
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs text-[#94A3B8]">
             <span className="font-extrabold text-[#06B6D4] uppercase tracking-wider">
-              Conferência Pré-Feira ({wizardIndex + 1} de {items.length})
+              Atualização de Estoque ({wizardIndex + 1} de {items.length})
             </span>
             <span>{progressPct}% concluído</span>
           </div>

@@ -57,7 +57,7 @@ export const PantryHeader: React.FC<PantryHeaderProps> = ({
           }`}
         >
           <Package className="w-4 h-4" />
-          <span>Estoque ({totalStockItems})</span>
+          <span>Despensa ({totalStockItems})</span>
         </button>
 
         <button
@@ -69,7 +69,7 @@ export const PantryHeader: React.FC<PantryHeaderProps> = ({
           }`}
         >
           <ClipboardCheck className="w-4 h-4 text-[#06B6D4]" />
-          <span>Checklist Pré-Feira</span>
+          <span>Estoque</span>
         </button>
 
         <button
@@ -82,7 +82,7 @@ export const PantryHeader: React.FC<PantryHeaderProps> = ({
         >
           <ShoppingCart className="w-4 h-4 text-[#F59E0B]" />
           <span>
-            Feira Ao Vivo ({totalNeededItems})
+            Gôndola ({Math.max(totalNeededItems - checkedCartCount, 0)})
             {checkedCartCount > 0 && (
               <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-[#00FF88]/20 text-[#00FF88] text-[10px] font-black border border-[#00FF88]/30">
                 {checkedCartCount} no carrinho

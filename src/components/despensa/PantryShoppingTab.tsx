@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -14,19 +14,19 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
-  CheckSquare,
-  Square,
   Layers,
   Target,
   BadgePercent,
   Store,
   CreditCard,
   TrendingDown,
+  TrendingUp,
   Sparkles,
   ArrowRight,
-  ReceiptText,
   Search,
   X,
+  Undo2,
+  Scale,
 } from 'lucide-react';
 
 interface PantryShoppingTabProps {
@@ -45,6 +45,8 @@ interface PantryShoppingTabProps {
   onBudgetCapChange: (cap: string) => void;
   cashierDiscount: string;
   onCashierDiscountChange: (discount: string) => void;
+  actualPaidAmount: string;
+  onActualPaidAmountChange: (val: string) => void;
   groupByAisle: boolean;
   onToggleGroupByAisle: () => void;
   shoppingSummary: ShoppingSummary;
@@ -66,6 +68,15 @@ interface PantryShoppingTabProps {
   onSearchChange: (search: string) => void;
 }
 
+/** Normaliza texto removendo acentos e maiúsculas para busca rápida no celular (ex: "cafe" acha "Café"). */
+function normalizeText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
   neededItems,
   itemsByAisle,
@@ -82,11 +93,11 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
   onBudgetCapChange,
   cashierDiscount,
   onCashierDiscountChange,
+  actualPaidAmount,
+  onActualPaidAmountChange,
   groupByAisle,
   onToggleGroupByAisle,
   shoppingSummary,
-  isAllChecked,
-  onToggleSelectAll,
   onClearCart,
   onOpenFinishModal,
   onOpenNewItemModal,
@@ -104,40 +115,115 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
 }) => {
   const { isPrivacyMode } = useAppStore();
   const [subView, setSubView] = useState<ShoppingSubView>('aisles');
+  const [selectedAisleFilter, setSelectedAisleFilter] = useState<string>('all');
+  const [lastMarkedItem, setLastMarkedItem] = useState<{ id: string; name: string } | null>(null);
+  const [showAdvancedCashier, setShowAdvancedCashier] = useState(false);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Filtro Universal: Nome ou Categoria
-  const term = searchFilter.trim().toLowerCase();
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    };
+  }, []);
 
-  const filterItem = (item: PantryItem) => {
-    if (!term) return true;
-    const matchName = item.name.toLowerCase().includes(term);
-    const matchCat = (item.category || '').toLowerCase().includes(term);
-    return matchName || matchCat;
+  const normalizedTerm = normalizeText(searchFilter);
+
+  const matchesSearch = (item: PantryItem): boolean => {
+    if (!normalizedTerm) return true;
+    const nameMatch = normalizeText(item.name || '').includes(normalizedTerm);
+    const catMatch = normalizeText(item.category || '').includes(normalizedTerm);
+    return nameMatch || catMatch;
   };
 
-  // Itens na Gôndola (ainda não adicionados ao carrinho)
-  const aisleItems = useMemo(() => {
-    return neededItems.filter((item) => !cartChecked[item.id] && filterItem(item));
-  }, [neededItems, cartChecked, term]);
+  // Todos os itens pendentes (independente de busca/filtro)
+  const allPendingItems = useMemo(() => {
+    return neededItems.filter((item) => !cartChecked[item.id]);
+  }, [neededItems, cartChecked]);
 
-  // Itens no Carrinho / Caixa (já adicionados)
-  const checkoutItems = useMemo(() => {
-    return neededItems.filter((item) => cartChecked[item.id] && filterItem(item));
-  }, [neededItems, cartChecked, term]);
+  // Categorias que ainda possuem itens faltantes (para pílulas rápidas)
+  const pendingCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    allPendingItems.forEach((item) => {
+      const cat = item.category || 'Outros';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    return Array.from(counts.entries());
+  }, [allPendingItems]);
+
+  // Se a categoria selecionada ficou vazia (todos os itens dela foram pegos), volta para "Todos"
+  useEffect(() => {
+    if (
+      selectedAisleFilter !== 'all' &&
+      !pendingCategories.some(([cat]) => cat === selectedAisleFilter)
+    ) {
+      setSelectedAisleFilter('all');
+    }
+  }, [pendingCategories, selectedAisleFilter]);
+
+  // Itens visíveis na Gôndola (filtrados por busca sem acento e categoria)
+  const aisleItems = useMemo(() => {
+    return allPendingItems.filter((item) => {
+      const catMatch = selectedAisleFilter === 'all' || (item.category || 'Outros') === selectedAisleFilter;
+      return catMatch && matchesSearch(item);
+    });
+  }, [allPendingItems, selectedAisleFilter, normalizedTerm]);
 
   // Itens da Gôndola agrupados por corredor
   const aisleItemsByAisle = useMemo(() => {
     return itemsByAisle
       .map(([category, catItems]) => {
-        const filteredCatItems = catItems.filter((item) => !cartChecked[item.id] && filterItem(item));
+        if (selectedAisleFilter !== 'all' && category !== selectedAisleFilter) {
+          return [category, [] as PantryItem[]] as [string, PantryItem[]];
+        }
+        const filteredCatItems = catItems.filter((item) => !cartChecked[item.id] && matchesSearch(item));
         return [category, filteredCatItems] as [string, PantryItem[]];
       })
       .filter(([, catItems]) => catItems.length > 0);
-  }, [itemsByAisle, cartChecked, term]);
+  }, [itemsByAisle, cartChecked, selectedAisleFilter, normalizedTerm]);
 
-  const pendingCount = neededItems.filter((item) => !cartChecked[item.id]).length;
+  // Itens no Carrinho / Caixa (já pegos)
+  const checkoutItems = useMemo(() => {
+    return neededItems.filter((item) => cartChecked[item.id] && matchesSearch(item));
+  }, [neededItems, cartChecked, normalizedTerm]);
+
+  const pendingCount = allPendingItems.length;
   const checkedCount = shoppingSummary.checkedCount;
-  const isFeiraComplete = neededItems.length > 0 && pendingCount === 0;
+  const totalNeeded = neededItems.length;
+  const isListComplete = totalNeeded > 0 && pendingCount === 0;
+
+  // Estimativa total da lista inteira vs o que já está no carrinho
+  const estimatedAllList = useMemo(() => {
+    return neededItems.reduce((sum, item) => sum + getItemSubtotal(item), 0);
+  }, [neededItems, cartQuantities, cartPrices, cartPriceModes, cartComboTotals, cartDiscounts]);
+
+  // Comparativo Estimado x Valor Real Pago no Caixa
+  const parsedPaidAmount = parseFloat(actualPaidAmount.replace(',', '.'));
+  const hasRealPaidValue = !isNaN(parsedPaidAmount) && parsedPaidAmount > 0;
+  const estimatedCartValue = shoppingSummary.netTotalSpent;
+  const effectiveFinalAmount = hasRealPaidValue ? parsedPaidAmount : estimatedCartValue;
+  const paidDiff = hasRealPaidValue && estimatedCartValue > 0 ? parsedPaidAmount - estimatedCartValue : 0;
+  const paidDiffPct =
+    hasRealPaidValue && estimatedCartValue > 0 ? (paidDiff / estimatedCartValue) * 100 : 0;
+
+  // Ao marcar um item na Gôndola: marca, limpa a busca (para achar o próximo rapidinho) e mostra "Desfazer"
+  const handleMarkItemFromAisle = (item: PantryItem) => {
+    onToggleCartItem(item.id);
+    if (searchFilter.trim()) {
+      onSearchChange('');
+    }
+    setLastMarkedItem({ id: item.id, name: item.name });
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => {
+      setLastMarkedItem(null);
+    }, 4500);
+  };
+
+  const handleUndoLastMarked = () => {
+    if (!lastMarkedItem) return;
+    onToggleCartItem(lastMarkedItem.id);
+    setLastMarkedItem(null);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+  };
 
   const renderCard = (item: PantryItem, viewMode: 'aisle' | 'checkout') => {
     const defaultNeeded = Math.max(Math.round((item.idealQuantity - item.currentQuantity) * 100) / 100, 0.01);
@@ -147,7 +233,7 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
     const effectiveUnitPrice = getEffectiveUnitPrice(item);
     const itemSubtotal = getItemSubtotal(item);
     const basePrice = cartPrices[item.id] ?? item.lastPrice;
-    const comboTotal = cartComboTotals[item.id] ?? (qtyToBuy * item.lastPrice);
+    const comboTotal = cartComboTotals[item.id] ?? qtyToBuy * item.lastPrice;
     const discount = cartDiscounts[item.id] ?? 0;
 
     return (
@@ -163,7 +249,9 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
         effectiveUnitPrice={effectiveUnitPrice}
         itemSubtotal={itemSubtotal}
         viewMode={viewMode}
-        onToggleCheck={() => onToggleCartItem(item.id)}
+        onToggleCheck={() =>
+          viewMode === 'aisle' ? handleMarkItemFromAisle(item) : onToggleCartItem(item.id)
+        }
         onQtyChange={(delta) => onCartQtyChange(item.id, delta)}
         onPriceChange={(price) => onPriceChange(item.id, price)}
         onSetPriceMode={(mode) => onSetPriceMode(item.id, mode, defaultNeeded, item.lastPrice)}
@@ -174,277 +262,286 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-6 w-full animate-fadeIn">
-      {/* 2 INFORMAÇÕES CHAVE NO TOPO: PROGRESSO DE COLETA & INTELIGÊNCIA FINANCEIRA */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* INFORMAÇÃO 1: Indicador de Avanço da Feira (Gôndola vs Carrinho) */}
-        <div className="p-4 bg-[#0A0B0E]/90 border border-[#2E3B52] rounded-2xl flex flex-col justify-between gap-3 shadow-lg relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-[#00FF88]/5 rounded-full blur-2xl pointer-events-none" />
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2.5 bg-[#00FF88]/15 text-[#00FF88] rounded-xl border border-[#00FF88]/30">
+    <div className="flex flex-col gap-4 w-full animate-fadeIn">
+      {/* 1. PAINEL DE PROGRESSO DIRETO (FALTAM X DE Y ITENS) */}
+      <div className="p-4 bg-[#0D1424]/95 border border-[#2E3B52] rounded-2xl flex flex-col gap-3 shadow-lg">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
+                isListComplete
+                  ? 'bg-[#00FF88]/20 text-[#00FF88] border-[#00FF88]/40'
+                  : 'bg-[#06B6D4]/15 text-[#06B6D4] border-[#06B6D4]/30'
+              }`}
+            >
+              {isListComplete ? (
+                <CheckCircle2 className="w-6 h-6" />
+              ) : (
                 <ShoppingCart className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#94A3B8]">
-                  Avanço da Feira
-                </span>
-                <h4 className="text-sm font-black text-[#F8FAFC]">
-                  {checkedCount} de {neededItems.length} Itens no Carrinho
-                </h4>
-              </div>
+              )}
             </div>
-            <span className="text-sm font-black text-[#00FF88] bg-[#00FF88]/10 px-2.5 py-1 rounded-lg border border-[#00FF88]/30">
-              {shoppingSummary.completionPct}% Coletado
-            </span>
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-black text-[#F8FAFC] leading-tight">
+                {totalNeeded === 0
+                  ? 'Nenhum item pendente na lista'
+                  : isListComplete
+                  ? 'Lista concluída! Pronto para o caixa'
+                  : pendingCount === 1
+                  ? 'Falta só 1 item na gôndola'
+                  : `Faltam ${pendingCount} de ${totalNeeded} itens`}
+              </h3>
+              <p className="text-[11px] sm:text-xs text-[#94A3B8] font-medium mt-0.5">
+                {checkedCount} no carrinho
+                {estimatedCartValue > 0 && (
+                  <>
+                    {' '}• Estimado no carrinho:{' '}
+                    <strong className="text-[#00FF88]">
+                      {formatBRL(estimatedCartValue, isPrivacyMode)}
+                    </strong>
+                  </>
+                )}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <ProgressBar
-              value={shoppingSummary.completionPct}
-              variant={isFeiraComplete ? 'emerald' : 'cyan'}
-              size="md"
-            />
-            <div className="flex items-center justify-between text-[11px] font-bold text-[#94A3B8]">
-              <span>Gôndola: {pendingCount} restantes</span>
-              <span className="text-[#00FF88]">Carrinho: {checkedCount} pegos</span>
-            </div>
-          </div>
+          <span className="text-sm font-black text-[#00FF88] bg-[#00FF88]/10 px-2.5 py-1 rounded-xl border border-[#00FF88]/30 shrink-0 tabular-nums">
+            {shoppingSummary.completionPct}%
+          </span>
         </div>
 
-        {/* INFORMAÇÃO 2: Inteligência de Economia & Preços em Tempo Real */}
-        <div className="p-4 bg-[#0A0B0E]/90 border border-[#2E3B52] rounded-2xl flex flex-col justify-between gap-3 shadow-lg relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-[#F59E0B]/5 rounded-full blur-2xl pointer-events-none" />
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2.5 bg-[#F59E0B]/15 text-[#F59E0B] rounded-xl border border-[#F59E0B]/30">
-                <ReceiptText className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#94A3B8]">
-                  Subtotal & Economia
-                </span>
-                <h4 className="text-sm font-black text-[#F8FAFC]">
-                  Total: {formatBRL(shoppingSummary.netTotalSpent, isPrivacyMode)}
-                </h4>
-              </div>
-            </div>
-
-            {shoppingSummary.savingsTotal > 0 && (
-              <div className="flex items-center gap-1.5 text-xs font-black text-[#00FF88] bg-[#00FF88]/15 px-2.5 py-1 rounded-lg border border-[#00FF88]/30">
-                <TrendingDown className="w-3.5 h-3.5" />
-                <span>Economia: {formatBRL(shoppingSummary.savingsTotal, isPrivacyMode)}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Status do Teto de Gastos */}
-          {shoppingSummary.capNum > 0 ? (
-            <div className="flex items-center justify-between text-[11px] font-bold pt-1 border-t border-[#2E3B52]/60">
-              <span className={shoppingSummary.isOverBudget ? 'text-[#FF4D6D] flex items-center gap-1' : 'text-[#06B6D4]'}>
-                {shoppingSummary.isOverBudget && <AlertTriangle className="w-3.5 h-3.5 text-[#FF4D6D]" />}
-                Teto: {formatBRL(shoppingSummary.capNum, isPrivacyMode)}
-              </span>
-              <span className={shoppingSummary.remainingBudget >= 0 ? 'text-[#94A3B8]' : 'text-[#FF4D6D]'}>
-                {shoppingSummary.remainingBudget >= 0
-                  ? `Resta ${formatBRL(shoppingSummary.remainingBudget, isPrivacyMode)}`
-                  : `Excedeu ${formatBRL(Math.abs(shoppingSummary.remainingBudget), isPrivacyMode)}`}
-              </span>
-            </div>
-          ) : (
-            <div className="text-[11px] font-medium text-[#94A3B8] pt-1 border-t border-[#2E3B52]/60">
-              Defina um teto orçamentário no Caixa para acompanhar o limite de gastos.
-            </div>
-          )}
-        </div>
+        <ProgressBar
+          value={shoppingSummary.completionPct}
+          variant={isListComplete ? 'emerald' : 'cyan'}
+          size="md"
+        />
       </div>
 
-      {/* BARRA DE NAVEGAÇÃO ENTRE ETAPAS: GÔNDOLA AO VIVO vs CAIXA & PAGAMENTO */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-2 bg-[#0D1424] border border-[#2E3B52] rounded-2xl shadow-md">
-        <div className="flex items-center gap-2">
-          {/* Aba 1: Gôndola */}
+      {/* 2. BARRA STICKY DE PESQUISA + ABAS (GÔNDOLA vs CAIXA) — FICA SEMPRE À MÃO NO CELULAR */}
+      <div className="sticky top-[68px] z-30 flex flex-col gap-2.5 p-2.5 bg-[#090E1B]/95 backdrop-blur-xl border border-[#2E3B52] rounded-2xl shadow-xl">
+        {/* Abas Gôndola x Caixa */}
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => setSubView('aisles')}
-            className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
               subView === 'aisles'
-                ? 'bg-[#06B6D4]/20 text-[#06B6D4] border border-[#06B6D4]/40 shadow-md shadow-[#06B6D4]/10'
-                : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-[#162032]'
+                ? 'bg-[#06B6D4]/20 text-[#06B6D4] border border-[#06B6D4]/45 shadow-md shadow-[#06B6D4]/10'
+                : 'bg-[#121A2B] text-[#94A3B8] hover:text-[#F8FAFC] border border-transparent'
             }`}
           >
-            <Store className="w-4 h-4" />
-            <span>🏬 Gôndola / Prateleiras</span>
-            {pendingCount > 0 && (
-              <span className="px-2 py-0.5 text-[10px] rounded-full bg-[#06B6D4]/20 text-[#06B6D4] border border-[#06B6D4]/30">
-                {pendingCount}
-              </span>
-            )}
+            <Store className="w-4 h-4 shrink-0" />
+            <span>Faltam ({pendingCount})</span>
           </button>
 
-          {/* Aba 2: Caixa */}
           <button
             type="button"
             onClick={() => setSubView('checkout')}
-            className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
               subView === 'checkout'
-                ? 'bg-[#00FF88]/20 text-[#00FF88] border border-[#00FF88]/40 shadow-md shadow-[#00FF88]/10'
-                : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-[#162032]'
+                ? 'bg-[#00FF88]/20 text-[#00FF88] border border-[#00FF88]/45 shadow-md shadow-[#00FF88]/10'
+                : 'bg-[#121A2B] text-[#94A3B8] hover:text-[#F8FAFC] border border-transparent'
             }`}
           >
-            <CreditCard className="w-4 h-4" />
-            <span>🛒 Caixa & Pagamento</span>
-            <span
-              className={`px-2 py-0.5 text-[10px] rounded-full border ${
-                checkedCount > 0
-                  ? 'bg-[#00FF88]/20 text-[#00FF88] border-[#00FF88]/30 font-black'
-                  : 'bg-[#2E3B52]/40 text-[#94A3B8] border-transparent'
-              }`}
-            >
-              {checkedCount}
-            </span>
+            <CreditCard className="w-4 h-4 shrink-0" />
+            <span>Caixa ({checkedCount})</span>
           </button>
         </div>
 
-        {/* Controles Auxiliares */}
+        {/* Barra de Pesquisa Rápida (ignora acentos) + Botão Novo Item */}
         <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#00FF88] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="pantry-shopping-search-input"
+              type="search"
+              value={searchFilter}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={
+                subView === 'aisles'
+                  ? 'Buscar item na prateleira (ex: arroz, cafe, sabao)...'
+                  : 'Buscar item no carrinho...'
+              }
+              className="w-full h-11 pl-10 pr-9 bg-[#05070E] border border-[#2E3B52] rounded-xl text-sm text-[#F8FAFC] placeholder-[#64748B] focus:outline-none focus:border-[#00FF88] transition-all"
+            />
+            {searchFilter && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Limpar pesquisa"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#FF4D6D] p-1.5 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
           {subView === 'aisles' && (
             <button
               type="button"
               onClick={onToggleGroupByAisle}
-              className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#162032] text-[#06B6D4] border border-[#2E3B52] hover:border-[#06B6D4]/40 text-xs font-bold transition-all cursor-pointer"
+              title={groupByAisle ? 'Mudar para lista simples' : 'Agrupar por corredores'}
+              className={`h-11 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-all ${
+                groupByAisle
+                  ? 'bg-[#06B6D4]/15 text-[#06B6D4] border-[#06B6D4]/40'
+                  : 'bg-[#121A2B] text-[#94A3B8] border-[#2E3B52] hover:text-white'
+              }`}
             >
               <Layers className="w-4 h-4" />
-              <span>{groupByAisle ? 'Por Corredores' : 'Lista Simples'}</span>
+              <span className="hidden sm:inline">{groupByAisle ? 'Corredores' : 'Simples'}</span>
             </button>
           )}
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onOpenNewItemModal}
-            className="border-[#00FF88]/40 text-[#00FF88]"
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Item Imprevisto</span>
-          </Button>
-
-          {checkedCount > 0 && subView === 'aisles' && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setSubView('checkout')}
-              className="bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#0A0B0E] font-black"
-            >
-              <span>Ir ao Caixa</span>
-              <ArrowRight className="w-4 h-4" />
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* BARRA DE PESQUISA PRÓXIMA DOS ITENS (GÔNDOLA OU CAIXA) */}
-      <div className="relative w-full">
-        <Search className="w-4 h-4 text-[#00FF88] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          id="pantry-shopping-search-input"
-          type="text"
-          value={searchFilter}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="🔍 Pesquisar produtos na feira (nome do produto, categoria ou corredor)..."
-          className="w-full h-11 pl-10 pr-10 bg-[#090D18] border border-[#2E3B52] rounded-xl text-xs text-[#F8FAFC] placeholder-[#64748B] focus:outline-none focus:border-[#00FF88] transition-all shadow-inner"
-        />
-        {searchFilter && (
           <button
             type="button"
-            onClick={() => onSearchChange('')}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#FF4D6D] p-1 rounded cursor-pointer transition-colors"
-            title="Limpar pesquisa"
+            onClick={onOpenNewItemModal}
+            title="Adicionar item imprevisto à lista"
+            className="h-11 px-3 rounded-xl bg-[#00FF88]/15 hover:bg-[#00FF88]/25 text-[#00FF88] border border-[#00FF88]/40 text-xs font-black flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
           >
-            <X className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Extra</span>
           </button>
+        </div>
+
+        {/* Pílulas Rápidas de Categoria (somente na Gôndola quando houver mais de 1 categoria) */}
+        {subView === 'aisles' && pendingCategories.length > 1 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setSelectedAisleFilter('all')}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                selectedAisleFilter === 'all'
+                  ? 'bg-[#00FF88]/20 text-[#00FF88] border border-[#00FF88]/40'
+                  : 'bg-[#121A2B] text-[#94A3B8] hover:text-white border border-transparent'
+              }`}
+            >
+              Todos ({pendingCount})
+            </button>
+            {pendingCategories.map(([cat, count]) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedAisleFilter(cat)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  selectedAisleFilter === cat
+                    ? 'bg-[#06B6D4]/20 text-[#06B6D4] border border-[#06B6D4]/40'
+                    : 'bg-[#121A2B] text-[#94A3B8] hover:text-white border border-transparent'
+                }`}
+              >
+                {cat} ({count})
+              </button>
+            ))}
+          </div>
         )}
       </div>
 
-      {/* SUB-VISÃO 1: GÔNDOLA / PRATELEIRAS AO VIVO */}
+      {/* TOAST RÁPIDO DE "ADICIONADO + DESFAZER" */}
+      <AnimatePresence>
+        {lastMarkedItem && subView === 'aisles' && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="px-4 py-2.5 rounded-xl bg-[#00FF88]/15 border border-[#00FF88]/40 flex items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2 text-[#F8FAFC] min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-[#00FF88] shrink-0" />
+              <span className="truncate">
+                <strong>{lastMarkedItem.name}</strong> adicionado!{' '}
+                <span className="text-[#00FF88] font-bold">
+                  {pendingCount === 0
+                    ? 'Lista concluída!'
+                    : pendingCount === 1
+                    ? 'Falta só 1 item.'
+                    : `Faltam ${pendingCount} itens.`}
+                </span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleUndoLastMarked}
+              className="px-2.5 py-1 rounded-lg bg-[#090D18] text-[#00FF88] border border-[#00FF88]/40 hover:bg-[#00FF88]/20 font-black flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Desfazer</span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 3. SUB-VISÃO 1: GÔNDOLA (ITENS FALTANTES — SUMINDO AO MARCAR) */}
       {subView === 'aisles' && (
-        <div className="flex flex-col gap-4 animate-fadeIn">
-          {/* Banner de ações da gôndola */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#0A0B0E]/80 border border-[#2E3B52] rounded-xl text-xs text-[#94A3B8]">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-[#F8FAFC]">Dica de Feira:</span>
-              <span>Ao pegar o produto na prateleira, marque para enviá-lo ao carrinho com animação.</span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onToggleSelectAll}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-extrabold transition-all cursor-pointer ${
-                  isAllChecked
-                    ? 'bg-[#FF4D6D]/20 text-[#FF4D6D] border-[#FF4D6D]/40'
-                    : 'bg-[#00FF88]/20 text-[#00FF88] border-[#00FF88]/40'
-                }`}
-              >
-                {isAllChecked ? <Square className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
-                <span>{isAllChecked ? 'Desmarcar Todos' : '⚡ Pegar Todos'}</span>
-              </button>
-
-              {checkedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={onClearCart}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#162032] text-[#94A3B8] border border-[#2E3B52] hover:text-[#FF4D6D] text-xs font-bold transition-all cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Limpar</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Feedback quando tudo foi pego */}
-          {isFeiraComplete ? (
-            <Card className="p-12 text-center flex flex-col items-center gap-4 bg-gradient-to-b from-[#00FF88]/10 to-transparent border-[#00FF88]/30">
+        <div className="flex flex-col gap-3">
+          {totalNeeded === 0 ? (
+            <Card className="p-8 text-center flex flex-col items-center gap-3">
+              <CheckCircle2 className="w-11 h-11 text-[#00FF88]" />
+              <div>
+                <h4 className="text-base font-black text-[#F8FAFC]">Seu estoque está completo!</h4>
+                <p className="text-xs text-[#94A3B8] max-w-sm mx-auto mt-1">
+                  Atualize as quantidades na aba <strong>Estoque</strong> para os itens em falta aparecerem automaticamente aqui.
+                </p>
+              </div>
+              <Button variant="primary" size="sm" onClick={onOpenNewItemModal}>
+                <Plus className="w-4 h-4" />
+                <span>Adicionar Item Avulso</span>
+              </Button>
+            </Card>
+          ) : isListComplete ? (
+            <Card className="p-8 sm:p-10 text-center flex flex-col items-center gap-4 bg-gradient-to-b from-[#00FF88]/15 to-transparent border-[#00FF88]/40">
               <div className="p-4 bg-[#00FF88]/20 text-[#00FF88] rounded-3xl border border-[#00FF88]/40 shadow-xl">
-                <Sparkles className="w-12 h-12 animate-bounce" />
+                <Sparkles className="w-10 h-10" />
               </div>
               <div>
-                <h4 className="text-lg font-black text-[#F8FAFC]">Toda a Gôndola foi Coletada!</h4>
+                <h4 className="text-lg font-black text-[#F8FAFC]">Todos os {totalNeeded} itens foram pegos!</h4>
                 <p className="text-xs text-[#94A3B8] max-w-md mx-auto mt-1">
-                  Todos os itens necessários foram adicionados ao seu carrinho. Prossiga para a tela do Caixa para revisar os valores, aplicar cupons e registrar o pagamento.
+                  Agora vá para o Caixa para digitar o valor final pago na maquininha/nota, comparar com a estimativa e atualizar seu estoque.
                 </p>
               </div>
               <Button
                 variant="primary"
                 size="lg"
                 onClick={() => setSubView('checkout')}
-                className="mt-2 bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#0A0B0E] font-black shadow-xl"
+                className="bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#05070E] font-black shadow-xl"
               >
                 <CreditCard className="w-5 h-5" />
-                <span>Avançar para o Caixa ({checkedCount} itens)</span>
+                <span>Ir para o Caixa ({checkedCount} itens)</span>
                 <ArrowRight className="w-5 h-5" />
               </Button>
             </Card>
           ) : aisleItems.length === 0 ? (
-            <Card className="p-10 text-center flex flex-col items-center gap-3">
-              <CheckCircle2 className="w-10 h-10 text-[#00FF88]" />
-              <h4 className="text-sm font-bold text-[#F8FAFC]">Nenhum item na gôndola para os filtros atuais</h4>
-              <p className="text-xs text-[#94A3B8]">
-                {term ? `Nenhum produto correspondente a "${searchFilter}".` : 'Não há itens pendentes.'}
-              </p>
+            <Card className="p-8 text-center flex flex-col items-center gap-3">
+              <Search className="w-9 h-9 text-[#64748B]" />
+              <div>
+                <h4 className="text-sm font-bold text-[#F8FAFC]">
+                  Nenhum item pendente encontrado para &ldquo;{searchFilter}&rdquo;
+                </h4>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Ele pode já estar no seu carrinho ({checkedCount} itens) ou ainda não foi cadastrado.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button variant="outline" size="sm" onClick={() => onSearchChange('')}>
+                  Limpar Busca
+                </Button>
+                <Button variant="primary" size="sm" onClick={onOpenNewItemModal}>
+                  <Plus className="w-4 h-4" />
+                  <span>Cadastrar Item Extra</span>
+                </Button>
+              </div>
             </Card>
-          ) : groupByAisle && aisleItemsByAisle.length > 0 ? (
-            <div className="flex flex-col gap-6">
+          ) : groupByAisle && !normalizedTerm && selectedAisleFilter === 'all' && aisleItemsByAisle.length > 0 ? (
+            <div className="flex flex-col gap-5">
               {aisleItemsByAisle.map(([category, catItems]) => (
-                <div key={category} className="flex flex-col gap-3">
-                  <div className="flex items-center gap-2 pb-1 border-b border-[#2E3B52]">
-                    <span className="text-xs font-black uppercase tracking-wider text-[#06B6D4] px-2.5 py-0.5 rounded-md bg-[#06B6D4]/15 border border-[#06B6D4]/30">
-                      Corredor: {category} ({catItems.length})
+                <div key={category} className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[#06B6D4]">
+                      {category}
+                    </span>
+                    <span className="text-[11px] font-bold text-[#64748B]">
+                      {catItems.length} {catItems.length === 1 ? 'item' : 'itens'}
                     </span>
                   </div>
-
-                  <div className="flex flex-col gap-3.5">
-                    <AnimatePresence>
+                  <div className="flex flex-col gap-2">
+                    <AnimatePresence mode="popLayout">
                       {catItems.map((item) => renderCard(item, 'aisle'))}
                     </AnimatePresence>
                   </div>
@@ -452,8 +549,8 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
               ))}
             </div>
           ) : (
-            <div className="flex flex-col gap-3.5">
-              <AnimatePresence>
+            <div className="flex flex-col gap-2">
+              <AnimatePresence mode="popLayout">
                 {aisleItems.map((item) => renderCard(item, 'aisle'))}
               </AnimatePresence>
             </div>
@@ -461,151 +558,241 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
         </div>
       )}
 
-      {/* SUB-VISÃO 2: TELA DO CAIXA & PAGAMENTO */}
+      {/* 4. SUB-VISÃO 2: CAIXA & COMPARATIVO (ESTIMADO x VALOR PAGO) */}
       {subView === 'checkout' && (
-        <div className="flex flex-col gap-6 animate-fadeIn">
-          {/* PAINEL FINANCEIRO DO CAIXA */}
-          <div className="p-5 bg-gradient-to-r from-[#00FF88]/15 via-[#06B6D4]/15 to-[#F59E0B]/15 border border-[#00FF88]/30 rounded-2xl flex flex-col gap-5 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-col gap-4 animate-fadeIn">
+          {/* Card Principal do Caixa */}
+          <div className="p-4 sm:p-5 bg-gradient-to-br from-[#0D1424] via-[#0B1220] to-[#081018] border border-[#00FF88]/35 rounded-2xl flex flex-col gap-4 shadow-xl">
+            <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="p-3 bg-[#00FF88]/20 text-[#00FF88] rounded-2xl border border-[#00FF88]/40 shadow-md">
-                  <CreditCard className="w-6 h-6 animate-pulse" />
+                <div className="p-2.5 bg-[#00FF88]/15 text-[#00FF88] rounded-xl border border-[#00FF88]/30">
+                  <Scale className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-[#F8FAFC]">Caixa & Fechamento da Feira</h3>
-                  <p className="text-xs text-[#94A3B8] font-medium">
-                    Revise os itens comprados, confirme a carteira e realize o pagamento
+                  <h3 className="text-base font-black text-[#F8FAFC]">Conferência no Caixa</h3>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Digite o valor da nota/maquininha para comparar com a estimativa
                   </p>
                 </div>
               </div>
 
-              {/* Teto e Desconto no Caixa */}
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2.5 bg-[#0A0B0E]/90 p-2.5 rounded-xl border border-[#2E3B52]">
-                  <Target className="w-4 h-4 text-[#F59E0B]" />
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-extrabold uppercase text-[#94A3B8]">Teto da Feira (R$)</span>
-                    <input
-                      type="number"
-                      step="10.00"
-                      value={budgetCap}
-                      onChange={(e) => onBudgetCapChange(e.target.value)}
-                      className="w-24 bg-transparent text-sm font-black text-[#F59E0B] focus:outline-none"
-                      placeholder="Ex: 500,00"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 bg-[#0A0B0E]/90 p-2.5 rounded-xl border border-[#2E3B52]">
-                  <BadgePercent className="w-4 h-4 text-[#00FF88]" />
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-extrabold uppercase text-[#94A3B8]">Cupom / Caixa (R$)</span>
-                    <input
-                      type="number"
-                      step="1.00"
-                      value={cashierDiscount}
-                      onChange={(e) => onCashierDiscountChange(e.target.value)}
-                      className="w-20 bg-transparent text-sm font-black text-[#00FF88] focus:outline-none"
-                      placeholder="0,00"
-                    />
-                  </div>
-                </div>
-
-                {/* Seletor de Carteira */}
-                <div className="flex items-center gap-2 bg-[#0A0B0E]/90 p-2 rounded-xl border border-[#2E3B52]">
-                  <span className="text-[10px] font-extrabold uppercase text-[#94A3B8] pl-1">Carteira:</span>
-                  <select
-                    value={selectedWalletId}
-                    onChange={(e) => onSelectWalletId(e.target.value)}
-                    className="bg-transparent text-xs font-bold text-[#F8FAFC] pr-2 focus:outline-none cursor-pointer"
-                  >
-                    {wallets.map((w) => (
-                      <option key={w.id} value={w.id} className="bg-[#0A0B0E] text-[#F8FAFC]">
-                        {w.icon} {w.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Resumo Numérico do Caixa */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[#2E3B52]/60">
-              <div className="p-3 bg-[#0A0B0E]/70 rounded-xl border border-[#2E3B52]/60 flex flex-col">
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase">Subtotal Bruto</span>
-                <span className="text-base font-black text-[#F8FAFC]">
-                  {formatBRL(shoppingSummary.totalSpent, isPrivacyMode)}
-                </span>
-              </div>
-
-              <div className="p-3 bg-[#0A0B0E]/70 rounded-xl border border-[#2E3B52]/60 flex flex-col">
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase">Descontos & Economia</span>
-                <span className="text-base font-black text-[#00FF88]">
-                  -{formatBRL(shoppingSummary.savingsTotal, isPrivacyMode)}
-                </span>
-              </div>
-
-              <div className="p-3 bg-[#0A0B0E]/70 rounded-xl border border-[#2E3B52]/60 flex flex-col">
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase">Total Líquido</span>
-                <span className="text-lg font-black text-[#00FF88]">
-                  {formatBRL(shoppingSummary.netTotalSpent, isPrivacyMode)}
-                </span>
-              </div>
-
-              <div className="flex items-center">
-                <Button
-                  variant="primary"
-                  size="md"
-                  onClick={onOpenFinishModal}
-                  disabled={checkedCount === 0}
-                  className="w-full h-full py-3 bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#0A0B0E] font-black text-sm shadow-xl"
+              {checkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearCart}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#162032] text-[#94A3B8] hover:text-[#FF4D6D] border border-[#2E3B52] text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                  title="Desmarcar todos os itens do carrinho"
                 >
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>Pagar ({checkedCount})</span>
-                </Button>
+                  <RotateCcw className="w-3 h-3" />
+                  <span className="hidden sm:inline">Esvaziar</span>
+                </button>
+              )}
+            </div>
+
+            {/* Comparativo Direto: Estimado x Valor Real Pago */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#05070E] border border-[#2E3B52] flex flex-col justify-between gap-1">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#94A3B8]">
+                  Estimado dos {checkedCount} itens pegos
+                </span>
+                <span className="text-2xl font-black text-[#06B6D4] tabular-nums">
+                  {formatBRL(estimatedCartValue, isPrivacyMode)}
+                </span>
+                {estimatedAllList > estimatedCartValue && (
+                  <span className="text-[11px] text-[#64748B]">
+                    Lista completa estimada: {formatBRL(estimatedAllList, isPrivacyMode)}
+                  </span>
+                )}
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#05070E] border-2 border-[#00FF88]/50 flex flex-col gap-1">
+                <label
+                  htmlFor="cashier-real-paid-input"
+                  className="text-[10px] font-extrabold uppercase tracking-wider text-[#00FF88]"
+                >
+                  Valor Real Pago no Caixa (R$)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-lg font-black text-[#64748B]">R$</span>
+                  <input
+                    id="cashier-real-paid-input"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    value={actualPaidAmount}
+                    onChange={(e) => onActualPaidAmountChange(e.target.value)}
+                    placeholder={estimatedCartValue > 0 ? estimatedCartValue.toFixed(2) : '0,00'}
+                    className="w-full bg-transparent text-2xl font-black text-[#00FF88] placeholder-[#334155] focus:outline-none tabular-nums"
+                  />
+                  {actualPaidAmount && (
+                    <button
+                      type="button"
+                      onClick={() => onActualPaidAmountChange('')}
+                      className="p-1 text-[#64748B] hover:text-white cursor-pointer"
+                      title="Usar valor estimado"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* Banner de Comparativo Estimado x Pago */}
+            {hasRealPaidValue && estimatedCartValue > 0 && (
+              <div
+                className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs font-bold ${
+                  Math.abs(paidDiff) < 0.01
+                    ? 'bg-[#06B6D4]/10 border-[#06B6D4]/30 text-[#06B6D4]'
+                    : paidDiff < 0
+                    ? 'bg-[#00FF88]/15 border-[#00FF88]/40 text-[#00FF88]'
+                    : 'bg-[#FF4D6D]/15 border-[#FF4D6D]/40 text-[#FF4D6D]'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {paidDiff < 0 ? (
+                    <TrendingDown className="w-4 h-4 shrink-0" />
+                  ) : paidDiff > 0 ? (
+                    <TrendingUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {Math.abs(paidDiff) < 0.01
+                      ? 'Na mosca! Você pagou exatamente o valor estimado.'
+                      : paidDiff < 0
+                      ? `Você economizou ${formatBRL(Math.abs(paidDiff), isPrivacyMode)} em relação à estimativa!`
+                      : `Ficou ${formatBRL(paidDiff, isPrivacyMode)} acima do valor estimado.`}
+                  </span>
+                </div>
+                {Math.abs(paidDiff) >= 0.01 && (
+                  <span className="px-2 py-0.5 rounded-md bg-black/30 font-black tabular-nums shrink-0">
+                    {paidDiff > 0 ? '+' : ''}
+                    {paidDiffPct.toFixed(1)}%
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Ajustes Opcionais (Teto, Cupom e Carteira) */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedCashier((prev) => !prev)}
+                className="text-[11px] font-bold text-[#94A3B8] hover:text-[#00FF88] transition-colors cursor-pointer"
+              >
+                {showAdvancedCashier
+                  ? '▾ Ocultar teto de gastos, cupom e carteira'
+                  : '▸ Definir teto da feira, cupom de desconto ou carteira'}
+              </button>
+
+              {showAdvancedCashier && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3 pt-3 border-t border-[#1E293B]">
+                  <div className="flex items-center gap-2 bg-[#05070E] p-2.5 rounded-xl border border-[#2E3B52]">
+                    <Target className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                    <div className="flex flex-col flex-1 min-w-0">
+                      <span className="text-[10px] font-extrabold uppercase text-[#94A3B8]">Teto (R$)</span>
+                      <input
+                        type="number"
+                        step="10"
+                        value={budgetCap}
+                        onChange={(e) => onBudgetCapChange(e.target.value)}
+                        className="w-full bg-transparent text-sm font-black text-[#F59E0B] focus:outline-none"
+                        placeholder="500,00"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 bg-[#05070E] p-2.5 rounded-xl border border-[#2E3B52]">
+                    <BadgePercent className="w-4 h-4 text-[#00FF88] shrink-0" />
+                    <div className="flex flex-col flex-1 min-w-0">
+                      <span className="text-[10px] font-extrabold uppercase text-[#94A3B8]">Cupom (R$)</span>
+                      <input
+                        type="number"
+                        step="1"
+                        value={cashierDiscount}
+                        onChange={(e) => onCashierDiscountChange(e.target.value)}
+                        className="w-full bg-transparent text-sm font-black text-[#00FF88] focus:outline-none"
+                        placeholder="0,00"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 bg-[#05070E] p-2.5 rounded-xl border border-[#2E3B52]">
+                    <select
+                      value={selectedWalletId}
+                      onChange={(e) => onSelectWalletId(e.target.value)}
+                      className="w-full bg-transparent text-xs font-bold text-[#F8FAFC] focus:outline-none cursor-pointer"
+                    >
+                      {wallets.map((w) => (
+                        <option key={w.id} value={w.id} className="bg-[#0A0B0E] text-[#F8FAFC]">
+                          {w.icon} {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Alerta se excedeu teto */}
+            {shoppingSummary.capNum > 0 && effectiveFinalAmount > shoppingSummary.capNum && (
+              <div className="flex items-center gap-2 text-xs font-bold text-[#FF4D6D] bg-[#FF4D6D]/10 border border-[#FF4D6D]/30 px-3 py-2 rounded-xl">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Atenção: passou {formatBRL(effectiveFinalAmount - shoppingSummary.capNum, isPrivacyMode)} do teto de {formatBRL(shoppingSummary.capNum, isPrivacyMode)}.
+                </span>
+              </div>
+            )}
+
+            {/* Botão Principal de Fechar Compra */}
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={onOpenFinishModal}
+              disabled={checkedCount === 0}
+              className="w-full py-3.5 bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#05070E] font-black text-sm shadow-xl"
+            >
+              <CheckCircle2 className="w-5 h-5" />
+              <span>
+                Finalizar Compra ({checkedCount} {checkedCount === 1 ? 'item' : 'itens'}
+                {effectiveFinalAmount > 0 ? ` • ${formatBRL(effectiveFinalAmount, isPrivacyMode)}` : ''})
+              </span>
+            </Button>
           </div>
 
-          {/* LISTA DE ITENS NO CARRINHO PARA O CAIXA */}
-          <div className="flex items-center justify-between pb-2 border-b border-[#2E3B52]">
-            <div className="flex items-center gap-2">
-              <ShoppingCart className="w-4 h-4 text-[#00FF88]" />
-              <h4 className="text-sm font-black text-[#F8FAFC]">
-                Itens no Caixa para Pagamento ({checkoutItems.length})
-              </h4>
-            </div>
+          {/* Itens já colocados no carrinho */}
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-black uppercase tracking-wider text-[#00FF88]">
+              Itens no Carrinho ({checkoutItems.length})
+            </span>
             <button
               type="button"
               onClick={() => setSubView('aisles')}
               className="text-xs font-bold text-[#06B6D4] hover:underline flex items-center gap-1 cursor-pointer"
             >
-              <span>Voltar para as gôndolas</span>
+              <span>Voltar para faltantes ({pendingCount})</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {checkoutItems.length === 0 ? (
-            <Card className="p-12 text-center flex flex-col items-center gap-4">
-              <ShoppingCart className="w-12 h-12 text-[#94A3B8]/40" />
+            <Card className="p-8 text-center flex flex-col items-center gap-3">
+              <ShoppingCart className="w-10 h-10 text-[#64748B]/60" />
               <div>
-                <h4 className="text-base font-bold text-[#F8FAFC]">Seu carrinho do caixa está vazio</h4>
-                <p className="text-xs text-[#94A3B8] max-w-sm mx-auto mt-1">
-                  Vá até a aba de Gôndolas para pegar os produtos e colocá-los no carrinho.
+                <h4 className="text-sm font-bold text-[#F8FAFC]">Nenhum item marcado ainda</h4>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Toque no botão verde dos itens na aba <strong>Faltam</strong> conforme colocar no carrinho.
                 </p>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSubView('aisles')}
-                className="border-[#06B6D4]/40 text-[#06B6D4]"
-              >
+              <Button variant="outline" size="sm" onClick={() => setSubView('aisles')}>
                 <Store className="w-4 h-4" />
-                <span>Ver Gôndolas</span>
+                <span>Ver Lista de Compras</span>
               </Button>
             </Card>
           ) : (
-            <div className="flex flex-col gap-3.5">
+            <div className="flex flex-col gap-2">
               <AnimatePresence mode="popLayout">
                 {checkoutItems.map((item) => renderCard(item, 'checkout'))}
               </AnimatePresence>
@@ -614,14 +801,20 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
         </div>
       )}
 
-      {/* BARRA FIXA FLUTUANTE DE RESUMO PARA CELULAR */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 p-3 bg-[#0D1424]/95 backdrop-blur-xl border-t border-[#2E3B52] z-50 flex items-center justify-between gap-3 shadow-2xl">
+      {/* 5. BARRA FIXA INFERIOR NO CELULAR (POLEGAR SEMPRE ACESSÍVEL) */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 px-4 py-3 bg-[#090E1B]/95 backdrop-blur-xl border-t border-[#2E3B52] z-40 flex items-center justify-between gap-3 shadow-2xl">
         <div className="flex flex-col">
-          <span className="text-[10px] text-[#94A3B8] font-bold uppercase">
-            {subView === 'aisles' ? 'No Carrinho' : 'Total do Caixa'}
+          <span className="text-[10px] text-[#94A3B8] font-extrabold uppercase tracking-wider">
+            {subView === 'aisles'
+              ? pendingCount === 0
+                ? 'Lista completa!'
+                : `Faltam ${pendingCount} de ${totalNeeded}`
+              : hasRealPaidValue
+              ? 'Valor Real Pago'
+              : 'Estimado no Caixa'}
           </span>
-          <span className="text-xl font-black text-[#00FF88]">
-            {formatBRL(shoppingSummary.netTotalSpent, isPrivacyMode)}
+          <span className="text-lg font-black text-[#00FF88] tabular-nums">
+            {formatBRL(effectiveFinalAmount, isPrivacyMode)}
           </span>
         </div>
 
@@ -631,7 +824,7 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
             size="sm"
             onClick={() => setSubView('checkout')}
             disabled={checkedCount === 0}
-            className="px-4 py-3 text-xs bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#0A0B0E] font-black"
+            className="px-4 py-3 text-xs bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#05070E] font-black"
           >
             <span>Ir ao Caixa ({checkedCount})</span>
             <ArrowRight className="w-4 h-4" />
@@ -642,10 +835,10 @@ export const PantryShoppingTab: React.FC<PantryShoppingTabProps> = ({
             size="sm"
             onClick={onOpenFinishModal}
             disabled={checkedCount === 0}
-            className="px-4 py-3 text-xs bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#0A0B0E] font-black"
+            className="px-4 py-3 text-xs bg-gradient-to-r from-[#00FF88] to-[#06B6D4] text-[#05070E] font-black"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>Pagar Feira ({checkedCount})</span>
+            <span>Finalizar ({checkedCount})</span>
           </Button>
         )}
       </div>

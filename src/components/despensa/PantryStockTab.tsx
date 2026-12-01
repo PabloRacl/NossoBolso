@@ -112,7 +112,7 @@ export const PantryStockTab: React.FC<PantryStockTabProps> = ({
             className="border-[#00FF88]/40 text-[#00FF88] w-full sm:w-auto justify-center"
           >
             <ClipboardCheck className="w-4 h-4" />
-            <span>Conferência Pré-Feira</span>
+            <span>Atualizar Estoque</span>
           </Button>
         </div>
       </div>

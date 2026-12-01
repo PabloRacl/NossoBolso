@@ -6,7 +6,7 @@ import { UserAvatar } from '../ui/UserAvatar';
 
 export const Sidebar: React.FC = () => {
   const { user, setUser, setUserProfileModalOpen, setAuthMode, activePage, setActivePage, isSidebarCollapsed, toggleSidebarCollapsed, isMobileMenuOpen, toggleMobileMenu, setCommandPaletteOpen } = useAppStore();
-  const [isSettingsOpen, setIsSettingsOpen] = useState(true);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const navItems = [
     { id: 'dashboard', label: 'Painel', icon: LayoutDashboard },
@@ -36,8 +36,8 @@ export const Sidebar: React.FC = () => {
 
   const handleNavClick = (page: typeof navItems[number]['id']) => {
     setActivePage(page);
-    if (page === 'settings') {
-      setIsSettingsOpen(true);
+    if (page !== 'settings') {
+      setIsSettingsOpen(false);
     }
     if (isMobileMenuOpen) {
       toggleMobileMenu();
@@ -122,8 +122,12 @@ export const Sidebar: React.FC = () => {
                   <button
                     onClick={() => {
                       if (isSettings) {
-                        handleNavClick('settings');
-                        setIsSettingsOpen(true);
+                        if (activePage === 'settings') {
+                          setIsSettingsOpen((prev) => !prev);
+                        } else {
+                          handleNavClick('settings');
+                          setIsSettingsOpen(true);
+                        }
                       } else {
                         handleNavClick(item.id);
                       }

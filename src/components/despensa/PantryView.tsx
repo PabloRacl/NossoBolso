@@ -44,11 +44,12 @@ export const PantryView: React.FC = () => {
     }
   }, [items.length]);
 
-  // Search & Category Filters in Stock
+  // Search & Category Filters in Stock (e busca independente na Gôndola)
   const [searchFilter, setSearchFilter] = useState('');
+  const [shoppingSearch, setShoppingSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
-  // Wizard state (Checklist Pré-Feira)
+  // Wizard state (Atualização de Estoque)
   const [wizardIndex, setWizardIndex] = useState(0);
 
   // Shopping Cart state (Modo Mercado Ao Vivo)
@@ -60,9 +61,10 @@ export const PantryView: React.FC = () => {
   const [cartDiscounts, setCartDiscounts] = useState<Record<string, number>>({});
   const [selectedWalletId, setSelectedWalletId] = useState<string>('');
 
-  // Teto de Orçamento, Desconto no Caixa e Agrupamento por Corredor
+  // Teto de Orçamento, Desconto no Caixa, Valor Real Pago e Agrupamento por Corredor
   const [budgetCap, setBudgetCap] = useState<string>('500.00');
   const [cashierDiscount, setCashierDiscount] = useState<string>('0');
+  const [actualPaidAmount, setActualPaidAmount] = useState<string>('');
   const [groupByAisle, setGroupByAisle] = useState<boolean>(true);
 
   // 1. Filtered Stock Items
@@ -349,7 +351,7 @@ export const PantryView: React.FC = () => {
   };
 
   const handleOpenFinishModal = () => {
-    if (shoppingSummary.checkedCount === 0 || shoppingSummary.netTotalSpent <= 0) return;
+    if (shoppingSummary.checkedCount === 0) return;
     setIsFinishModalOpen(true);
   };
 
@@ -358,9 +360,10 @@ export const PantryView: React.FC = () => {
     paymentMethod: 'cash' | 'credit';
     installmentsCount: number;
     description: string;
+    finalPaidAmount: number;
   }) => {
-    const { walletId, paymentMethod, installmentsCount, description } = paymentDetails;
-    const finalAmount = Math.round(shoppingSummary.netTotalSpent * 100) / 100;
+    const { walletId, paymentMethod, installmentsCount, description, finalPaidAmount } = paymentDetails;
+    const finalAmount = Math.round(finalPaidAmount * 100) / 100;
 
     await db.transaction('rw', [db.pantryItems, db.transactions, db.wallets], async () => {
       // 1. Repor estoque dos itens marcados no carrinho
@@ -445,6 +448,8 @@ export const PantryView: React.FC = () => {
       variant: 'info',
     });
     setCartChecked({});
+    setActualPaidAmount('');
+    setShoppingSearch('');
     setActiveTab('stock');
   };
 
@@ -551,6 +556,8 @@ export const PantryView: React.FC = () => {
           onBudgetCapChange={setBudgetCap}
           cashierDiscount={cashierDiscount}
           onCashierDiscountChange={setCashierDiscount}
+          actualPaidAmount={actualPaidAmount}
+          onActualPaidAmountChange={setActualPaidAmount}
           groupByAisle={groupByAisle}
           onToggleGroupByAisle={() => setGroupByAisle(!groupByAisle)}
           shoppingSummary={shoppingSummary}
@@ -581,8 +588,8 @@ export const PantryView: React.FC = () => {
           getQtyToBuy={getQtyToBuy}
           getEffectiveUnitPrice={getEffectiveUnitPrice}
           getItemSubtotal={getItemSubtotal}
-          searchFilter={searchFilter}
-          onSearchChange={setSearchFilter}
+          searchFilter={shoppingSearch}
+          onSearchChange={setShoppingSearch}
         />
       )}
 
@@ -591,6 +598,7 @@ export const PantryView: React.FC = () => {
         isOpen={isFinishModalOpen}
         onClose={() => setIsFinishModalOpen(false)}
         totalSpent={shoppingSummary.netTotalSpent}
+        actualPaidAmount={actualPaidAmount}
         checkedCount={shoppingSummary.checkedCount}
         wallets={wallets}
         onConfirmFinish={handleConfirmFinishShopping}

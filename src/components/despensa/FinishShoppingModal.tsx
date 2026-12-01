@@ -5,13 +5,14 @@ import { Wallet, Transaction } from '../../tipos';
 import { db } from '../../servicos/db';
 import { formatBRL } from '../../utilidades/formatters';
 import { useAppStore } from '../../estado/useAppStore';
-import { ShoppingCart, CreditCard, Banknote, Calendar, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ShoppingCart, CreditCard, Banknote, Calendar, CheckCircle2, TrendingDown, TrendingUp } from 'lucide-react';
 import { useAlert } from '../../estado/useConfirmStore';
 
 interface FinishShoppingModalProps {
   isOpen: boolean;
   onClose: () => void;
   totalSpent: number;
+  actualPaidAmount: string;
   checkedCount: number;
   wallets: Wallet[];
   onConfirmFinish: (paymentDetails: {
@@ -19,6 +20,7 @@ interface FinishShoppingModalProps {
     paymentMethod: 'cash' | 'credit';
     installmentsCount: number;
     description: string;
+    finalPaidAmount: number;
   }) => Promise<void>;
 }
 
@@ -26,6 +28,7 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
   isOpen,
   onClose,
   totalSpent,
+  actualPaidAmount,
   checkedCount,
   wallets,
   onConfirmFinish,
@@ -34,6 +37,7 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
   const { isPrivacyMode } = useAppStore();
 
   const [description, setDescription] = useState('Compras de Mercado');
+  const [paidInput, setPaidInput] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'credit'>('cash');
   const [selectedWalletId, setSelectedWalletId] = useState<string>('');
   const [installmentsCount, setInstallmentsCount] = useState<number>(1);
@@ -51,14 +55,24 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
     if (isOpen) {
       setDescription(`Compras de Mercado (${checkedCount} itens)`);
       setInstallmentsCount(1);
+      const parsedExternal = parseFloat(actualPaidAmount.replace(',', '.'));
+      if (!isNaN(parsedExternal) && parsedExternal > 0) {
+        setPaidInput(parsedExternal.toFixed(2));
+      } else if (totalSpent > 0) {
+        setPaidInput(totalSpent.toFixed(2));
+      } else {
+        setPaidInput('');
+      }
     }
-  }, [isOpen, checkedCount]);
+  }, [isOpen, checkedCount, actualPaidAmount, totalSpent]);
 
-  const installmentAmount = totalSpent > 0 && installmentsCount > 0 ? totalSpent / installmentsCount : 0;
+  const finalPaidAmount = Math.max(parseFloat(paidInput.replace(',', '.')) || 0, 0);
+  const diffFromEstimated = totalSpent > 0 && finalPaidAmount > 0 ? finalPaidAmount - totalSpent : 0;
+  const installmentAmount = finalPaidAmount > 0 && installmentsCount > 0 ? finalPaidAmount / installmentsCount : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (totalSpent <= 0 || !selectedWalletId) return;
+    if (!selectedWalletId) return;
 
     setIsSubmitting(true);
     try {
@@ -67,6 +81,7 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
         paymentMethod,
         installmentsCount,
         description: description.trim() || 'Compras de Mercado',
+        finalPaidAmount,
       });
       onClose();
     } catch (err) {
@@ -78,18 +93,62 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Finalizar Feira & Lançar no Finance OS">
+    <Modal isOpen={isOpen} onClose={onClose} title="Finalizar Compra & Atualizar Estoque">
       <form onSubmit={handleSubmit} className="flex flex-col gap-5 py-2">
-        {/* Resumo do Valor Total */}
-        <div className="p-4 bg-gradient-to-br from-[#00FF88]/15 via-[#0D1424] to-[#0A0B0E] border border-[#00FF88]/40 rounded-2xl flex items-center justify-between shadow-lg">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-[#00FF88]/20 text-[#00FF88] rounded-xl border border-[#00FF88]/40">
-              <ShoppingCart className="w-6 h-6" />
+        {/* Resumo Comparativo: Estimado x Valor Real Pago no Caixa */}
+        <div className="p-4 bg-gradient-to-br from-[#00FF88]/15 via-[#0D1424] to-[#0A0B0E] border border-[#00FF88]/40 rounded-2xl flex flex-col gap-3 shadow-lg">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-[#00FF88]/20 text-[#00FF88] rounded-xl border border-[#00FF88]/40">
+                <ShoppingCart className="w-5 h-5" />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[10px] font-extrabold uppercase text-[#94A3B8]">
+                  Estimado na Lista ({checkedCount} itens)
+                </span>
+                <span className="text-lg font-black text-[#06B6D4]">
+                  {formatBRL(totalSpent, isPrivacyMode)}
+                </span>
+              </div>
             </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] font-extrabold uppercase text-[#94A3B8]">Total da Feira ({checkedCount} itens)</span>
-              <span className="text-2xl font-black text-[#00FF88]">{formatBRL(totalSpent, isPrivacyMode)}</span>
-            </div>
+
+            {totalSpent > 0 && finalPaidAmount > 0 && Math.abs(diffFromEstimated) >= 0.01 && (
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 border ${
+                  diffFromEstimated < 0
+                    ? 'bg-[#00FF88]/15 text-[#00FF88] border-[#00FF88]/40'
+                    : 'bg-[#FF4D6D]/15 text-[#FF4D6D] border-[#FF4D6D]/40'
+                }`}
+              >
+                {diffFromEstimated < 0 ? (
+                  <>
+                    <TrendingDown className="w-3.5 h-3.5" />
+                    <span>-{formatBRL(Math.abs(diffFromEstimated), isPrivacyMode)}</span>
+                  </>
+                ) : (
+                  <>
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    <span>+{formatBRL(diffFromEstimated, isPrivacyMode)}</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1 pt-2 border-t border-[#1E293B]">
+            <label className="text-[10px] font-extrabold uppercase text-[#00FF88]">
+              Valor Real Pago no Caixa (R$) — será lançado no extrato
+            </label>
+            <input
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0"
+              value={paidInput}
+              onChange={(e) => setPaidInput(e.target.value)}
+              placeholder="0,00 (deixe 0 para apenas repor o estoque)"
+              className="w-full h-11 px-3.5 bg-[#05070E] border border-[#00FF88]/50 rounded-xl text-lg font-black text-[#00FF88] focus:outline-none focus:border-[#00FF88]"
+            />
           </div>
         </div>
 
@@ -183,14 +242,14 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
               onChange={(e) => setInstallmentsCount(parseInt(e.target.value) || 1)}
               className="w-full h-11 px-3 bg-[#0A0B0E] border border-[#2E3B52] rounded-xl text-xs text-[#F8FAFC] font-black focus:outline-none cursor-pointer"
             >
-              <option value={1}>1x de {formatBRL(totalSpent, isPrivacyMode)} (À vista na fatura)</option>
-              <option value={2}>2x sem juros de {formatBRL(totalSpent / 2, isPrivacyMode)} / mês</option>
-              <option value={3}>3x sem juros de {formatBRL(totalSpent / 3, isPrivacyMode)} / mês</option>
-              <option value={4}>4x sem juros de {formatBRL(totalSpent / 4, isPrivacyMode)} / mês</option>
-              <option value={5}>5x sem juros de {formatBRL(totalSpent / 5, isPrivacyMode)} / mês</option>
-              <option value={6}>6x sem juros de {formatBRL(totalSpent / 6, isPrivacyMode)} / mês</option>
-              <option value={10}>10x sem juros de {formatBRL(totalSpent / 10, isPrivacyMode)} / mês</option>
-              <option value={12}>12x sem juros de {formatBRL(totalSpent / 12, isPrivacyMode)} / mês</option>
+              <option value={1}>1x de {formatBRL(finalPaidAmount, isPrivacyMode)} (À vista na fatura)</option>
+              <option value={2}>2x sem juros de {formatBRL(finalPaidAmount / 2, isPrivacyMode)} / mês</option>
+              <option value={3}>3x sem juros de {formatBRL(finalPaidAmount / 3, isPrivacyMode)} / mês</option>
+              <option value={4}>4x sem juros de {formatBRL(finalPaidAmount / 4, isPrivacyMode)} / mês</option>
+              <option value={5}>5x sem juros de {formatBRL(finalPaidAmount / 5, isPrivacyMode)} / mês</option>
+              <option value={6}>6x sem juros de {formatBRL(finalPaidAmount / 6, isPrivacyMode)} / mês</option>
+              <option value={10}>10x sem juros de {formatBRL(finalPaidAmount / 10, isPrivacyMode)} / mês</option>
+              <option value={12}>12x sem juros de {formatBRL(finalPaidAmount / 12, isPrivacyMode)} / mês</option>
             </select>
           </div>
         )}
@@ -204,13 +263,17 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
           <ul className="list-disc list-inside space-y-1 text-[11px] pt-1">
             <li>Atualiza o estoque doméstico de {checkedCount} itens para o nível ideal.</li>
             <li>Registra os novos preços unitários no histórico.</li>
-            {paymentMethod === 'credit' && installmentsCount > 1 ? (
+            {finalPaidAmount <= 0 ? (
+              <li className="text-[#94A3B8]">
+                Apenas atualiza o estoque (sem lançamento financeiro, pois o valor pago está zerado).
+              </li>
+            ) : paymentMethod === 'credit' && installmentsCount > 1 ? (
               <li className="text-[#FF4D6D] font-bold">
                 Lança {installmentsCount} parcelas de {formatBRL(installmentAmount, isPrivacyMode)} nos próximos {installmentsCount} meses na fatura do cartão.
               </li>
             ) : (
               <li className="text-[#00FF88] font-bold">
-                Debita {formatBRL(totalSpent, isPrivacyMode)} à vista na conta/cartão selecionado.
+                Debita {formatBRL(finalPaidAmount, isPrivacyMode)} à vista na conta/cartão selecionado.
               </li>
             )}
           </ul>
@@ -221,8 +284,8 @@ export const FinishShoppingModal: React.FC<FinishShoppingModalProps> = ({
           <Button variant="outline" onClick={onClose} type="button" disabled={isSubmitting}>
             Cancelar
           </Button>
-          <Button variant="primary" type="submit" disabled={isSubmitting || totalSpent <= 0}>
-            {isSubmitting ? 'Lançando...' : 'Confirmar & Lançar no NossoBolso'}
+          <Button variant="primary" type="submit" disabled={isSubmitting || checkedCount === 0}>
+            {isSubmitting ? 'Lançando...' : 'Confirmar & Atualizar Estoque'}
           </Button>
         </div>
       </form>
