@@ -249,6 +249,8 @@ export const App: React.FC = () => {
 
   // Seeding e sincronização de saldos baseado no usuário ativo
   useEffect(() => {
+    if (isCheckingAuth || !user) return;
+
     seedInitialData(user).then(async () => {
       processRecurringTransactions();
 
@@ -337,7 +339,7 @@ export const App: React.FC = () => {
         }
       }
     });
-  }, [user?.id, user?.role]);
+  }, [isCheckingAuth, user?.id, user?.role]);
 
   // Ouvinte global de teclas de atalho inteligentes
   useEffect(() => {
@@ -393,10 +395,10 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [setCommandPaletteOpen, setShortcutsModalOpen]);
 
-  const transactions = useLiveQuery(() => db.transactions.toArray(), []) || [];
-  const wallets = useLiveQuery(() => db.wallets.toArray(), []) || [];
-  const goals = useLiveQuery(() => db.goals.toArray(), []) || [];
-  const debtContracts = useLiveQuery(() => db.debtContracts.toArray(), []) || [];
+  const transactions = useLiveQuery(() => db.transactions.toArray(), [user?.id]) || [];
+  const wallets = useLiveQuery(() => db.wallets.toArray(), [user?.id]) || [];
+  const goals = useLiveQuery(() => db.goals.toArray(), [user?.id]) || [];
+  const debtContracts = useLiveQuery(() => db.debtContracts.toArray(), [user?.id]) || [];
 
   // Total Balances & Debt Calculations (Passivos Imediatos: Cartões + Parcela do Mês)
   const totalBalance = wallets.reduce((acc, w) => acc + (w.balance > 0 ? w.balance : 0), 0);

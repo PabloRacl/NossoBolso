@@ -126,40 +126,39 @@ export const AuthScreen: React.FC = () => {
     setSocialConnectingStep(`Iniciando canal seguro com ${pName}...`);
 
     try {
-      if (isSupabaseConfigured) {
-        if (provider === 'google' || provider === 'twitter') {
-          const res =
-            provider === 'google'
-              ? await authService.loginWithGoogleReal()
-              : await authService.loginWithTwitterReal();
-
-          if (res.error) {
-            // Exibe o erro real do OAuth/Supabase sem mascarar com modal simulado
-            setError(res.error);
-            setSocialLoading(null);
-            return;
-          }
-          // Se redirecionou sem erro, mantém o overlay até o navegador navegar
-          setSocialConnectingStep(`Redirecionando para a tela oficial do ${pName}...`);
+      if (provider === 'google' || provider === 'twitter') {
+        if (!isSupabaseConfigured) {
+          setError(
+            `Login oficial com ${pName} indisponível neste ambiente: configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY nas Environment Variables da Vercel (ou no arquivo .env local) e faça um novo deploy.`
+          );
+          setSocialLoading(null);
           return;
         }
 
-        // LinkedIn (caso não configurado via OIDC no Supabase) usa fluxo local
-        setSocialConnectingStep('Preparando tela de autorização...');
-        if (linkedinTimerRef.current) clearTimeout(linkedinTimerRef.current);
-        linkedinTimerRef.current = setTimeout(() => {
-          setSocialModalProvider('linkedin');
+        const res =
+          provider === 'google'
+            ? await authService.loginWithGoogleReal()
+            : await authService.loginWithTwitterReal();
+
+        if (res.error) {
+          // Exibe o erro real do OAuth/Supabase sem jamais abrir modal simulado
+          setError(res.error);
           setSocialLoading(null);
-        }, 500);
-      } else {
-        // Modo local/offline (sem variáveis do Supabase): abre o modal de conexão local
-        setSocialConnectingStep('Preparando tela de conexão rápida (modo local)...');
-        if (linkedinTimerRef.current) clearTimeout(linkedinTimerRef.current);
-        linkedinTimerRef.current = setTimeout(() => {
-          setSocialModalProvider(provider);
-          setSocialLoading(null);
-        }, 400);
+          return;
+        }
+
+        // Mantém o overlay enquanto o navegador redireciona para a tela oficial do provedor
+        setSocialConnectingStep(`Redirecionando para a tela oficial do ${pName}...`);
+        return;
       }
+
+      // LinkedIn (sem OIDC configurado no Supabase) usa fluxo local
+      setSocialConnectingStep('Preparando tela de autorização...');
+      if (linkedinTimerRef.current) clearTimeout(linkedinTimerRef.current);
+      linkedinTimerRef.current = setTimeout(() => {
+        setSocialModalProvider('linkedin');
+        setSocialLoading(null);
+      }, 400);
     } catch (err: unknown) {
       setError(getErrorMessage(err, `Não foi possível iniciar o login com ${pName}.`));
       setSocialLoading(null);
